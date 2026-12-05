@@ -1,6 +1,6 @@
 import type { Getter, Setter } from 'jotai';
 import { api } from '../api/client';
-import { tutorAtom } from '../atoms/auth';
+import { tutorAtom, tutorTimezoneAtom } from '../atoms/auth';
 import {
   analyticsCustomFromAtom,
   analyticsCustomToAtom,
@@ -21,9 +21,9 @@ export async function loadAnalytics(get: Getter, set: Setter): Promise<void> {
   const studentId = get(analyticsStudentIdAtom);
   const customFrom = get(analyticsCustomFromAtom);
   const customTo = get(analyticsCustomToAtom);
-  const { from, to } = periodRange(
+  const range = periodRange(
     period,
-    tutor.timezone,
+    get(tutorTimezoneAtom),
     { from: customFrom, to: customTo },
     new Date(),
     tutor.weekStartsOn,
@@ -34,8 +34,8 @@ export async function loadAnalytics(get: Getter, set: Setter): Promise<void> {
   try {
     const sid = studentId ?? undefined;
     const [lessons, movements] = await Promise.all([
-      api.lessons(from, to, sid),
-      api.balanceMovements(from, to, sid),
+      api.lessons(range.from, range.to, sid),
+      api.balanceMovements(range.from, range.to, sid),
     ]);
     set(analyticsLessonsAtom, lessons);
     set(analyticsMovementsAtom, movements);

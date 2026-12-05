@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
-import { tutorAtom } from '../../atoms/auth';
+import { tutorAtom, tutorTimezoneAtom } from '../../atoms/auth';
 import {
   balanceMovementsAtom,
   balanceMovementsErrorAtom,
@@ -48,7 +48,7 @@ export function PaymentsJournal() {
   const setCorrectionId = useSetAtom(balanceCorrectionStudentIdAtom);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
 
-  const tz = tutor?.timezone ?? 'UTC';
+  const tz = useAtomValue(tutorTimezoneAtom);
   const weekStartsOn = tutor?.weekStartsOn ?? 'monday';
   const periodLabel = periodRange(period, tz, { from: customFrom, to: customTo }, new Date(), weekStartsOn).label;
 

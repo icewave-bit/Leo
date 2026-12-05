@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import type { Vacation } from '../api/types';
-import { tutorAtom } from '../atoms/auth';
+import { tutorAtom, tutorTimezoneAtom } from '../atoms/auth';
 import { personalEventGroupsAtom } from '../atoms/schedule';
 import { useVacationActions } from '../hooks/useVacationActions';
 import { dateKeyInTz } from '../utils/dateKey';
@@ -38,7 +38,7 @@ export function VacationDrawer({
   const tutor = useAtomValue(tutorAtom);
   const groups = useAtomValue(personalEventGroupsAtom);
   const { createVacation, patchVacation, returnFromVacation } = useVacationActions();
-  const tz = tutor?.timezone ?? 'UTC';
+  const tz = useAtomValue(tutorTimezoneAtom);
   const weekStartsOn = tutor?.weekStartsOn ?? 'monday';
   const today = dateKeyInTz(new Date(), tz);
 

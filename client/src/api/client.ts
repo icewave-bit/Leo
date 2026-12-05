@@ -5,6 +5,7 @@ import type {
   BalanceMovement,
   BillingDebtBreakdown,
   CreateStudentBody,
+  DstNotice,
   TaxReplenishment,
   Lesson,
   LessonType,
@@ -303,4 +304,8 @@ export const api = {
   ) => request<Vacation>(`/api/vacations/${id}`, { method: 'PATCH', json: body }),
   returnFromVacation: (id: string) =>
     request<Vacation>(`/api/vacations/${id}/return`, { method: 'POST' }),
+
+  dstNotice: () => request<{ notice: DstNotice | null }>('/api/dst-notices'),
+  markDstNoticeRead: (noticeKey: string) =>
+    request<void>('/api/dst-notices/read', { method: 'POST', json: { noticeKey } }),
 };

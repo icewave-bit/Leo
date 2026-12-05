@@ -45,8 +45,8 @@ describe('computeOpenSlotsForWeek', () => {
     const mon = days.find((d) => d.date === '2026-07-20');
     expect(mon).toBeTruthy();
     expect(mon!.ranges).toEqual([
-      { startHour: 8, endHour: 10 },
-      { startHour: 11, endHour: 22 },
+      { startMinutes: 8 * 60, endMinutes: 10 * 60 },
+      { startMinutes: 11 * 60, endMinutes: 22 * 60 },
     ]);
   });
 

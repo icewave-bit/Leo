@@ -3,6 +3,7 @@ import type { Express } from 'express';
 import { createApp } from '../app.js';
 import { setupTestDb, teardownTestDb } from './db.js';
 import { registerTutor } from './helpers.js';
+import { periodRange } from '../../../client/src/utils/paymentJournal.js';
 
 describe('balance movements', () => {
   let app: Express;
@@ -239,5 +240,108 @@ describe('balance movements', () => {
     );
     expect(paidMovements).toHaveLength(2);
     expect(paidMovements.reduce((sum, m) => sum + m.debtDelta, 0)).toBe(0);
+  });
+
+  it('places a top-up on the selected receipt day, not the day it was entered', async () => {
+    const { agent } = await registerTutor(app, { timezone: 'Europe/Moscow' });
+    const studentRes = await agent
+      .post('/api/students')
+      .send({
+        name: 'Dated top-up',
+        balanceKind: 'money',
+        currency: 'EUR',
+        prepaid: 0,
+        debt: 0,
+        rate: 50,
+      })
+      .expect(201);
+    const studentId = studentRes.body.id as string;
+    await agent
+      .patch(`/api/students/${studentId}`)
+      .send({ prepaid: 80, receivedOn: '2026-02-10' })
+      .expect(200);
+
+    const receiptDay = periodRange(
+      'custom',
+      'Europe/Moscow',
+      { from: '2026-02-10', to: '2026-02-10' },
+      new Date('2026-11-25T12:00:00+03:00'),
+    );
+    const enteredInNovember = periodRange(
+      'month',
+      'Europe/Moscow',
+      undefined,
+      new Date('2026-11-25T12:00:00+03:00'),
+    );
+    expect(new Date(receiptDay.from).getTime()).toBeLessThan(new Date(receiptDay.to).getTime());
+    expect(new Date('2026-02-10T12:00:00+03:00').getTime()).toBeGreaterThanOrEqual(
+      new Date(receiptDay.from).getTime(),
+    );
+    expect(new Date('2026-02-10T12:00:00+03:00').getTime()).toBeLessThan(
+      new Date(receiptDay.to).getTime(),
+    );
+
+    const onReceiptDay = await agent
+      .get('/api/balance-movements')
+      .query({ from: receiptDay.from, to: receiptDay.to, studentId })
+      .expect(200);
+    expect(onReceiptDay.body).toEqual([
+      expect.objectContaining({
+        kind: 'replenish',
+        receivedOn: '2026-02-10',
+        prepaidDelta: 80,
+      }),
+    ]);
+
+    const inNovember = await agent
+      .get('/api/balance-movements')
+      .query({ from: enteredInNovember.from, to: enteredInNovember.to, studentId })
+      .expect(200);
+    expect(inNovember.body).toEqual([]);
+
+    await agent.patch('/api/auth/me').send({ taxDisplayCurrency: 'none' }).expect(200);
+
+    const taxesFebruary = await agent
+      .get('/api/taxes')
+      .query({ month: '2026-02', studentId })
+      .expect(200);
+    expect(taxesFebruary.body).toEqual([
+      expect.objectContaining({ replenishmentDate: '2026-02-10', amount: 80 }),
+    ]);
+    const taxesNovember = await agent
+      .get('/api/taxes')
+      .query({ month: '2026-11', studentId })
+      .expect(200);
+    expect(taxesNovember.body).toEqual([]);
+
+    const movementId = taxesFebruary.body[0].movementId as string;
+    await agent.patch(`/api/taxes/${movementId}`).send({ receivedOn: '2026-02-20' }).expect(204);
+
+    const afterMove = await agent
+      .get('/api/balance-movements')
+      .query({ from: receiptDay.from, to: receiptDay.to, studentId })
+      .expect(200);
+    expect(afterMove.body).toEqual([]);
+
+    const twentieth = periodRange(
+      'custom',
+      'Europe/Moscow',
+      { from: '2026-02-20', to: '2026-02-20' },
+      new Date('2026-11-25T12:00:00+03:00'),
+    );
+    const onNewDay = await agent
+      .get('/api/balance-movements')
+      .query({ from: twentieth.from, to: twentieth.to, studentId })
+      .expect(200);
+    expect(onNewDay.body).toEqual([
+      expect.objectContaining({ receivedOn: '2026-02-20', prepaidDelta: 80 }),
+    ]);
+    const taxesMoved = await agent
+      .get('/api/taxes')
+      .query({ month: '2026-02', studentId })
+      .expect(200);
+    expect(taxesMoved.body).toEqual([
+      expect.objectContaining({ replenishmentDate: '2026-02-20', amount: 80 }),
+    ]);
   });
 });

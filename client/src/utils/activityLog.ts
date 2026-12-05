@@ -1,4 +1,5 @@
 import type { ActivityActor, ActivityEntityType, ActivityLogEntry, ActivityStatus } from '../api/types';
+import { addDaysToDateOnly } from './dateKey';
 import type { ViewStudent } from './schedule';
 
 export const ENTITY_LABELS: Record<ActivityEntityType, string> = {
@@ -180,9 +181,7 @@ export function logDayKey(iso: string, timezone: string): string {
 export function fmtLogDay(iso: string, timezone: string): string {
   const key = logDayKey(iso, timezone);
   const today = logDayKey(new Date().toISOString(), timezone);
-  const yesterdayDate = new Date();
-  yesterdayDate.setDate(yesterdayDate.getDate() - 1);
-  const yesterday = logDayKey(yesterdayDate.toISOString(), timezone);
+  const yesterday = addDaysToDateOnly(today, -1);
   if (key === today) return 'Сегодня';
   if (key === yesterday) return 'Вчера';
   return new Intl.DateTimeFormat('ru-RU', {

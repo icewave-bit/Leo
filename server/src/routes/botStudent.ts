@@ -11,7 +11,11 @@ import {
   type StudentRow,
 } from '../mappers.js';
 import { requireBotBearer, requireBotStudentAuth } from '../middleware/requireBotAuth.js';
-import { zonedDayRangeUtc, zonedWeekOffsetRangeUtc } from '../scheduleSlots.js';
+import {
+  resolveTimezone,
+  zonedDayRangeUtc,
+  zonedWeekOffsetRangeUtc,
+} from '../scheduleSlots.js';
 import { normalizeTelegramUsername } from '../telegramUsername.js';
 import type { BalanceKind, WeekStartsOn } from '../types.js';
 import { validate } from '../validate.js';
@@ -113,6 +117,11 @@ async function studentBalancePayload(student: StudentRow, tutorId: string) {
   };
 }
 
+/** Zone the student told us they live in; the tutor's zone if the stored value is unusable. */
+function studentTimezone(student: StudentRow, tutor: Pick<TutorPrefsRow, 'timezone'>): string {
+  return resolveTimezone(student.tz, tutor.timezone);
+}
+
 function studentMePayload(
   student: StudentRow,
   tutor: Pick<TutorPrefsRow, 'name' | 'timezone'>,
@@ -122,7 +131,7 @@ function studentMePayload(
     id: student.id,
     name: student.name,
     tutorName: tutor.name,
-    timezone: tutor.timezone,
+    timezone: studentTimezone(student, tutor),
     telegramUsername: student.telegram_username,
     balance,
   };
@@ -250,16 +259,18 @@ async function listStudentLessonsInRange(
 botStudentRouter.get('/week', async (req, res, next) => {
   try {
     const tutor = await loadTutorPrefs(req.tutorId!);
+    const student = await loadStudentRow(req.studentId!, req.tutorId!);
+    const timezone = studentTimezone(student, tutor);
     const { weekOffset } = validate(openSlotsQuerySchema, req.query);
     const { from, to } = zonedWeekOffsetRangeUtc(
       new Date(),
-      tutor.timezone,
+      timezone,
       tutor.week_starts_on,
       weekOffset,
     );
     const lessons = await listStudentLessonsInRange(req.tutorId!, req.studentId!, from, to);
     res.json({
-      timezone: tutor.timezone,
+      timezone,
       weekStartsOn: tutor.week_starts_on,
       from: from.toISOString(),
       to: to.toISOString(),
@@ -273,10 +284,12 @@ botStudentRouter.get('/week', async (req, res, next) => {
 botStudentRouter.get('/today', async (req, res, next) => {
   try {
     const tutor = await loadTutorPrefs(req.tutorId!);
-    const { from, to } = zonedDayRangeUtc(new Date(), tutor.timezone);
+    const student = await loadStudentRow(req.studentId!, req.tutorId!);
+    const timezone = studentTimezone(student, tutor);
+    const { from, to } = zonedDayRangeUtc(new Date(), timezone);
     const lessons = await listStudentLessonsInRange(req.tutorId!, req.studentId!, from, to);
     res.json({
-      timezone: tutor.timezone,
+      timezone,
       from: from.toISOString(),
       to: to.toISOString(),
       lessons,
@@ -289,7 +302,11 @@ botStudentRouter.get('/today', async (req, res, next) => {
 botStudentRouter.get('/open-slots', async (req, res, next) => {
   try {
     const { weekOffset } = validate(openSlotsQuerySchema, req.query);
-    res.json(await buildOpenSlotsForTutor(req.tutorId!, weekOffset));
+    const tutor = await loadTutorPrefs(req.tutorId!);
+    const student = await loadStudentRow(req.studentId!, req.tutorId!);
+    res.json(
+      await buildOpenSlotsForTutor(req.tutorId!, weekOffset, studentTimezone(student, tutor)),
+    );
   } catch (err) {
     next(err);
   }

@@ -20,12 +20,6 @@ interface TutorSchedulePrefs {
   week_starts_on: WeekStartsOn;
 }
 
-function formatDateOnly(value: string | Date): string {
-  if (typeof value === 'string') return value;
-  const utc = new Date(value.getTime() + value.getTimezoneOffset() * 60_000);
-  return utc.toISOString().slice(0, 10);
-}
-
 function compareDateOnly(a: string, b: string): number {
   return a.localeCompare(b);
 }
@@ -58,8 +52,8 @@ export function occurrenceDatesForSchedule(
   horizonEndDate: string,
   prefs: TutorSchedulePrefs,
 ): string[] {
-  const start = formatDateOnly(schedule.start_date);
-  const end = schedule.end_date ? formatDateOnly(schedule.end_date) : null;
+  const start = schedule.start_date;
+  const end = schedule.end_date ? schedule.end_date : null;
   const effectiveEnd =
     end && compareDateOnly(end, horizonEndDate) < 0 ? end : horizonEndDate;
 
@@ -346,7 +340,7 @@ export async function moveRecurringSeriesFromAnchor(
 
   const leftoverWeekdays = schedule.weekdays.filter((day) => day !== sourceWeekday);
   const nextEndDate = schedule.end_date
-    ? addDaysToDateOnly(formatDateOnly(schedule.end_date), dayDelta)
+    ? addDaysToDateOnly(schedule.end_date, dayDelta)
     : null;
 
   const lessons = await client.query<{ id: string; start_utc: Date }>(
@@ -496,13 +490,13 @@ export function resolveMaterializeHorizon(
   rollingHorizon: string,
 ): string {
   const fromStart = addDaysToDateOnly(
-    formatDateOnly(schedule.start_date),
+    schedule.start_date,
     RECURRING_HORIZON_WEEKS * 7,
   );
   let horizon =
     compareDateOnly(fromStart, rollingHorizon) > 0 ? fromStart : rollingHorizon;
   if (schedule.end_date && compareDateOnly(schedule.end_date, horizon) < 0) {
-    horizon = formatDateOnly(schedule.end_date);
+    horizon = schedule.end_date;
   }
   return horizon;
 }

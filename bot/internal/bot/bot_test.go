@@ -436,7 +436,7 @@ func TestHandleUpdate_tutorSlots_asksWeek(t *testing.T) {
 			Days: []tutorapi.OpenSlotsDay{{
 				Date: "2026-07-21",
 				Ranges: []tutorapi.OpenSlotRange{
-					{StartHour: 10, EndHour: 12},
+					{StartMinutes: 10 * 60, EndMinutes: 12 * 60},
 				},
 			}},
 		},
@@ -471,7 +471,7 @@ func TestHandleCallback_slotsThisWeek(t *testing.T) {
 			Days: []tutorapi.OpenSlotsDay{{
 				Date: "2026-07-21",
 				Ranges: []tutorapi.OpenSlotRange{
-					{StartHour: 10, EndHour: 12},
+					{StartMinutes: 10 * 60, EndMinutes: 12 * 60},
 				},
 			}},
 		},

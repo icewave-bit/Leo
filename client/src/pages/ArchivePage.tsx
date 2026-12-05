@@ -2,7 +2,7 @@ import { useAtomValue } from 'jotai';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { archivedStudentsAtom, archivedStudentsLoadingAtom } from '../atoms/archivedStudents';
-import { tutorAtom } from '../atoms/auth';
+import { tutorTimezoneAtom } from '../atoms/auth';
 import { StudentDrawer } from '../components/students/StudentDrawer';
 import { useAppStore } from '../hooks/useAppStore';
 import { loadArchivedStudents } from '../state/loadArchivedStudents';
@@ -17,8 +17,7 @@ function ArchiveRow({
   student: ViewStudent;
   onOpen: () => void;
 }) {
-  const tutor = useAtomValue(tutorAtom);
-  const tz = tutor?.timezone ?? 'UTC';
+  const tz = useAtomValue(tutorTimezoneAtom);
 
   return (
     <li>

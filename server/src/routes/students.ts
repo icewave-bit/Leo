@@ -7,6 +7,7 @@ import { settleLessonsFromBalanceTopUp, settleFamilyDebtsFromPrepaid } from '../
 import { AppError } from '../errors.js';
 import { deriveInitials } from '../auth/password.js';
 import { toStudent, type StudentRow } from '../mappers.js';
+import { isAppTimezone, resolveAppTimezone } from '../timezones.js';
 import { validate } from '../validate.js';
 import { requireAuth } from '../middleware/requireAuth.js';
 import {
@@ -41,7 +42,7 @@ const studentFieldsSchema = {
   name: z.string().min(1),
   initials: z.string().min(1).max(2).optional(),
   hue: z.number().int().min(0).max(360),
-  tz: z.string().min(1),
+  tz: z.string().trim().min(1).refine(isAppTimezone, { message: 'Unknown timezone' }),
   meetUrl: z.string().url().nullable(),
   rate: z.number().min(0).nullable(),
   currency: z.string().length(3),
@@ -193,7 +194,7 @@ studentsRouter.post('/', async (req, res, next) => {
       'SELECT timezone FROM tutors WHERE id = $1',
       [req.tutorId],
     );
-    const tutorTz = tutorResult.rows[0]?.timezone ?? 'UTC';
+    const tutorTz = resolveAppTimezone(tutorResult.rows[0]?.timezone, 'UTC');
     const initials = body.initials ?? deriveInitials(body.name);
     const tz = body.tz ?? tutorTz;
 

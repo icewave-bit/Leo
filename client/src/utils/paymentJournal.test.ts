@@ -42,6 +42,7 @@ function movement(
     debtAfter: 0,
     balanceKind: 'money',
     parentMovementId: null,
+    receivedOn: null,
     ...partial,
   };
 }

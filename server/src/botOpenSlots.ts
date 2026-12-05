@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { query } from './db.js';
 import { AppError } from './errors.js';
 import type { PersonalEventRow } from './mappers.js';
-import { computeOpenSlotsForWeek, type OpenSlotsDay } from './openSlots.js';
+import { computeOpenSlotsForWeek, openSlotsInTimezone, type OpenSlotsDay } from './openSlots.js';
 import { topUpRecurringPersonalSchedules } from './personalRecurringSchedule.js';
 import { topUpRecurringSchedules } from './recurringSchedule.js';
 import type { SlotOverrideRow } from './scheduleBlocks.js';
@@ -29,9 +29,11 @@ export type OpenSlotsPayload = {
   days: OpenSlotsDay[];
 };
 
+/** Free time on the tutor's week grid, shown in `viewerTimezone` (the tutor's own zone by default). */
 export async function buildOpenSlotsForTutor(
   tutorId: string,
   weekOffset = 0,
+  viewerTimezone?: string,
 ): Promise<OpenSlotsPayload> {
   const prefsResult = await query<TutorOpenSlotsPrefs>(
     `SELECT timezone, week_starts_on, hidden_weekdays,
@@ -91,11 +93,12 @@ export async function buildOpenSlotsForTutor(
     occupied,
   });
 
+  const timezone = viewerTimezone ?? tutor.timezone;
   return {
-    timezone: tutor.timezone,
+    timezone,
     weekStartsOn: tutor.week_starts_on,
     from: from.toISOString(),
     to: to.toISOString(),
-    days,
+    days: openSlotsInTimezone(days, tutor.timezone, timezone),
   };
 }

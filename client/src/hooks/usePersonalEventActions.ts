@@ -1,6 +1,6 @@
 import { useSetAtom } from 'jotai';
 import { api } from '../api/client';
-import { tutorAtom } from '../atoms/auth';
+import { tutorTimezoneAtom } from '../atoms/auth';
 import { personalEventTitlesAtom, personalEventsAtom, weekStartAtom } from '../atoms/schedule';
 import { rememberPersonalEventTitle } from '../utils/personalEventTitles';
 import { loadSchedule } from '../state/loadSchedule';
@@ -25,7 +25,7 @@ export function usePersonalEventActions() {
     notes: string | null;
   }): Promise<string> => {
     const weekStart = store.get(weekStartAtom);
-    const tz = store.get(tutorAtom)?.timezone ?? 'UTC';
+    const tz = store.get(tutorTimezoneAtom);
     const startUtc = slotToStartUtc(weekStart, params.day, params.start, tz);
     const event = await api.createPersonalEvent({
       groupId: params.groupId,
@@ -54,7 +54,7 @@ export function usePersonalEventActions() {
     },
   ) => {
     const weekStart = store.get(weekStartAtom);
-    const tz = store.get(tutorAtom)?.timezone ?? 'UTC';
+    const tz = store.get(tutorTimezoneAtom);
     const body: Parameters<typeof api.patchPersonalEvent>[1] = {};
     if (patch.groupId !== undefined) body.groupId = patch.groupId;
     if (patch.title !== undefined) body.title = patch.title;

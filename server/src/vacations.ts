@@ -18,6 +18,7 @@ import {
   addDaysToDateOnly,
   dateKeyInTz,
   parseDateOnly,
+  resolveTimezone,
   wallClockToUtc,
   zonedDayRangeUtc,
 } from './scheduleSlots.js';
@@ -72,6 +73,14 @@ type LinkedStudent = {
   id: string;
   name: string;
   telegramUserId: string;
+  tz: string;
+};
+
+type VacationRecipient = {
+  telegramUserId: string;
+  role: 'tutor' | 'student';
+  silent: boolean;
+  timezone: string;
 };
 
 export type VacationActivityDiff = {
@@ -633,12 +642,49 @@ async function loadStudentName(
 
 async function loadLinkedStudents(client: PoolClient, tutorId: string): Promise<LinkedStudent[]> {
   const result = await client.query<LinkedStudent>(
-    `SELECT id, name, telegram_user_id::text AS "telegramUserId"
+    `SELECT id, name, telegram_user_id::text AS "telegramUserId", tz
      FROM students
      WHERE tutor_id = $1 AND archived_at IS NULL AND telegram_user_id IS NOT NULL`,
     [tutorId],
   );
   return result.rows;
+}
+
+/** Tutor (if lesson notices are on) and the student (if linked), each in their own timezone. */
+async function studentVacationRecipients(
+  client: PoolClient,
+  tutorId: string,
+  ctx: TutorNotifyCtx,
+  studentId: string,
+): Promise<VacationRecipient[]> {
+  const student = await client.query<{
+    telegram_user_id: string | null;
+    archived: boolean;
+    tz: string;
+  }>(
+    `SELECT telegram_user_id::text AS telegram_user_id, (archived_at IS NOT NULL) AS archived, tz
+     FROM students WHERE id = $1 AND tutor_id = $2`,
+    [studentId, tutorId],
+  );
+  const row = student.rows[0];
+  const recipients: VacationRecipient[] = [];
+  if (ctx.telegramUserId && ctx.notifyEnabled && ctx.notifyLessons) {
+    recipients.push({
+      telegramUserId: ctx.telegramUserId,
+      role: 'tutor',
+      silent: ctx.silent,
+      timezone: ctx.timezone,
+    });
+  }
+  if (row?.telegram_user_id && !row.archived) {
+    recipients.push({
+      telegramUserId: row.telegram_user_id,
+      role: 'student',
+      silent: false,
+      timezone: resolveTimezone(row.tz, ctx.timezone),
+    });
+  }
+  return recipients;
 }
 
 async function insertOutbox(
@@ -720,24 +766,7 @@ async function enqueueStudentVacationNotices(
     vacation.end_date,
     vacation.student_id,
   );
-  const student = await client.query<{
-    telegram_user_id: string | null;
-    archived: boolean;
-  }>(
-    `SELECT telegram_user_id::text AS telegram_user_id, (archived_at IS NOT NULL) AS archived
-     FROM students WHERE id = $1 AND tutor_id = $2`,
-    [vacation.student_id, tutorId],
-  );
-  const row = student.rows[0];
-
-  const recipients: Array<{ telegramUserId: string; role: 'tutor' | 'student'; silent: boolean }> =
-    [];
-  if (ctx.telegramUserId && ctx.notifyEnabled && ctx.notifyLessons) {
-    recipients.push({ telegramUserId: ctx.telegramUserId, role: 'tutor', silent: ctx.silent });
-  }
-  if (row?.telegram_user_id && !row.archived) {
-    recipients.push({ telegramUserId: row.telegram_user_id, role: 'student', silent: false });
-  }
+  const recipients = await studentVacationRecipients(client, tutorId, ctx, vacation.student_id);
 
   for (const recipient of recipients) {
     const payload: VacationNoticePayload = {
@@ -747,7 +776,7 @@ async function enqueueStudentVacationNotices(
       endDate: vacation.end_date,
       removedStarts,
       nextStartUtc,
-      timezone: ctx.timezone,
+      timezone: recipient.timezone,
       silent: recipient.silent,
     };
     const existing = rewriteIds?.get(`${recipient.telegramUserId}:${recipient.role}`);
@@ -800,7 +829,7 @@ async function enqueueTutorVacationNotices(
       endDate: vacation.end_date,
       removedStarts,
       nextStartUtc,
-      timezone: ctx.timezone,
+      timezone: resolveTimezone(student.tz, ctx.timezone),
       silent: false,
     };
     const existing = rewriteIds?.get(`${student.telegramUserId}:student`);
@@ -853,29 +882,13 @@ async function enqueueCancelledNotices(
   const availableAt = new Date(now.getTime() + VACATION_NOTIFY_DELAY_MS);
   if (vacation.student_id) {
     const studentName = await loadStudentName(client, tutorId, vacation.student_id);
-    const student = await client.query<{
-      telegram_user_id: string | null;
-      archived: boolean;
-    }>(
-      `SELECT telegram_user_id::text AS telegram_user_id, (archived_at IS NOT NULL) AS archived
-       FROM students WHERE id = $1 AND tutor_id = $2`,
-      [vacation.student_id, tutorId],
-    );
-    const row = student.rows[0];
-    const recipients: Array<{ telegramUserId: string; role: 'tutor' | 'student'; silent: boolean }> =
-      [];
-    if (ctx.telegramUserId && ctx.notifyEnabled && ctx.notifyLessons) {
-      recipients.push({ telegramUserId: ctx.telegramUserId, role: 'tutor', silent: ctx.silent });
-    }
-    if (row?.telegram_user_id && !row.archived) {
-      recipients.push({ telegramUserId: row.telegram_user_id, role: 'student', silent: false });
-    }
+    const recipients = await studentVacationRecipients(client, tutorId, ctx, vacation.student_id);
     for (const recipient of recipients) {
       const payload: VacationCancelledPayload = {
         scope: 'student',
         studentName,
         restoredFromDate,
-        timezone: ctx.timezone,
+        timezone: recipient.timezone,
         silent: recipient.silent,
       };
       await insertOutbox(client, {
@@ -896,7 +909,7 @@ async function enqueueCancelledNotices(
       scope: 'tutor',
       studentName: student.name,
       restoredFromDate,
-      timezone: ctx.timezone,
+      timezone: resolveTimezone(student.tz, ctx.timezone),
       silent: false,
     };
     await insertOutbox(client, {

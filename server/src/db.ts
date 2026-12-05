@@ -1,7 +1,10 @@
 import pg from 'pg';
 import type { QueryResultRow } from 'pg';
 
-const { Pool } = pg;
+const { Pool, types } = pg;
+
+/** DATE is a calendar day with no instant; never let it pass through the process timezone. */
+types.setTypeParser(types.builtins.DATE, (value: string) => value);
 
 let pool: pg.Pool | null = null;
 

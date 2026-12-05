@@ -10,7 +10,8 @@ import { toBotPersonalEvent, toLesson, toStudent, toTutor, type LessonRow, type 
 import { requireBotAuth, requireBotBearer } from '../middleware/requireBotAuth.js';
 import { topUpRecurringPersonalSchedules } from '../personalRecurringSchedule.js';
 import { zonedDayOffsetRangeUtc, zonedDayRangeUtc, zonedWeekOffsetRangeUtc } from '../scheduleSlots.js';
-import type { Student, WeekStartsOn } from '../types.js';
+import { studentDebtMoneyNet, studentWalletNet } from '../studentWalletNet.js';
+import type { WeekStartsOn } from '../types.js';
 import { validate } from '../validate.js';
 import { loadOpenStudentVacationEmbeds } from '../vacations.js';
 
@@ -104,6 +105,7 @@ const markSentSchema = z.object({
         'deleted',
         'vacation',
         'vacation_cancelled',
+        'dst',
       ]),
       entityId: z.string().uuid(),
     }),
@@ -366,17 +368,3 @@ botRouter.get('/debt', async (req, res, next) => {
     next(err);
   }
 });
-
-function studentWalletNet(s: Pick<Student, 'prepaid' | 'debt'>): number {
-  return s.prepaid - s.debt;
-}
-
-function studentDebtMoneyNet(
-  s: Pick<Student, 'prepaid' | 'debt' | 'balanceKind' | 'rate'>,
-): number {
-  const net = s.prepaid - s.debt;
-  if (s.balanceKind === 'lessons' && s.rate != null && s.rate > 0) {
-    return Math.round(net * s.rate * 100) / 100;
-  }
-  return Math.round(net * 100) / 100;
-}

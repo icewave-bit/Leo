@@ -15,7 +15,7 @@ import {
 import { weekDates, weekDayNames } from '../utils/schedule';
 import { recurringSchedulesAtom } from '../atoms/schedule';
 import { studentsAtom } from '../atoms/schedule';
-import { tutorAtom } from '../atoms/auth';
+import { tutorAtom, tutorTimezoneAtom } from '../atoms/auth';
 import { weekStartAtom } from '../atoms/schedule';
 import { useStudent } from '../hooks/useStudentMap';
 import { findBillingPayer, isBillingDependent } from '../utils/billingStudent';
@@ -69,7 +69,7 @@ export function LessonDrawer({
   const tutor = useAtomValue(tutorAtom);
   const weekStart = useAtomValue(weekStartAtom);
   const recurringSchedules = useAtomValue(recurringSchedulesAtom);
-  const tz = tutor?.timezone ?? 'UTC';
+  const tz = useAtomValue(tutorTimezoneAtom);
   const dates = weekDates(weekStart, tz);
   const { full: daysFull } = weekDayNames(tutor?.weekStartsOn ?? 'monday');
 

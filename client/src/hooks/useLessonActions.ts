@@ -1,7 +1,7 @@
 import { useSetAtom } from 'jotai';
 import type { AcademicUnits, LessonType } from '../api/types';
 import { api } from '../api/client';
-import { tutorAtom } from '../atoms/auth';
+import { tutorTimezoneAtom } from '../atoms/auth';
 import { lessonsAtom, weekStartAtom } from '../atoms/schedule';
 import { loadSchedule } from '../state/loadSchedule';
 import { lessonToView, slotToStartUtc, toApiStatus, toUiStatus } from '../utils/schedule';
@@ -80,9 +80,8 @@ export function useLessonActions() {
     start: number,
     opts?: { restoreBalance?: boolean; moveSeries?: boolean },
   ): Promise<void> => {
-    const tutor = store.get(tutorAtom);
     const weekStart = store.get(weekStartAtom);
-    const tz = tutor?.timezone ?? 'UTC';
+    const tz = store.get(tutorTimezoneAtom);
     const startUtc = slotToStartUtc(weekStart, day, start, tz);
 
     patchLessonLocal(id, { day, start });
@@ -128,7 +127,7 @@ export function useLessonActions() {
     notes: string | null;
   }): Promise<string> => {
     const weekStart = store.get(weekStartAtom);
-    const tz = store.get(tutorAtom)?.timezone ?? 'UTC';
+    const tz = store.get(tutorTimezoneAtom);
     const startUtc = slotToStartUtc(weekStart, params.day, params.start, tz);
     const lesson = await api.createLesson({
       studentId: params.studentId,

@@ -43,7 +43,19 @@ export interface Tutor {
   createdAt: string;
 }
 
+export interface DstNotice {
+  noticeKey: string;
+  transitions: Array<{
+    zone: string;
+    at: string;
+    fromOffsetMin: number;
+    toOffsetMin: number;
+  }>;
+  students: Array<{ id: string; name: string }>;
+}
+
 export type PatchTutorBody = {
+  timezone?: string;
   academicHourMin?: number;
   weekStartsOn?: WeekStartsOn;
   defaultReplenishBalanceKind?: BalanceKind;
@@ -163,6 +175,8 @@ export interface BalanceMovement {
   chargedForStudentId: string | null;
   lessonId: string | null;
   occurredAt: string;
+  /** YYYY-MM-DD chosen as the day the money arrived. Null for lesson charges. */
+  receivedOn: string | null;
   kind: BalanceMovementKind;
   prepaidDelta: number;
   debtDelta: number;

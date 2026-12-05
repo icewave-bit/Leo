@@ -10,7 +10,7 @@ import type {
   Vacation,
 } from '../../api/types';
 import { api } from '../../api/client';
-import { tutorAtom } from '../../atoms/auth';
+import { tutorAtom, tutorTimezoneAtom } from '../../atoms/auth';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { STATUS_LABELS } from '../../constants/status';
 import { useStudentActions } from '../../hooks/useStudentActions';
@@ -44,9 +44,11 @@ import { studentToView, toUiStatus, type ViewStudent } from '../../utils/schedul
 import { patchForBalanceKind } from '../../utils/studentBalanceKind';
 import { ColorPalettePicker } from '../ColorPalettePicker';
 import { DrawerSpoiler } from '../DrawerSpoiler';
+import { TimezoneSelect } from '../TimezoneSelect';
 import { useAppStore } from '../../hooks/useAppStore';
 import { loadSchedule } from '../../state/loadSchedule';
 import { JournalEntryCard } from '../payments/JournalEntryCard';
+import { coerceAppTimezone } from '../../utils/timezones';
 import {
   balanceCorrectionStudentIdAtom,
   balanceReplenishStudentIdAtom,
@@ -94,7 +96,7 @@ function emptyForm(tz: string): StudentFormValues {
     name: '',
     initials: '',
     hue: 250,
-    tz,
+    tz: coerceAppTimezone(tz),
     meetUrl: '',
     rate: '',
     currency: 'EUR',
@@ -114,7 +116,7 @@ function fromStudent(s: ViewStudent): StudentFormValues {
     name: s.name,
     initials: s.initials,
     hue: s.hue,
-    tz: s.tz,
+    tz: coerceAppTimezone(s.tz),
     meetUrl: s.meet ?? '',
     rate: s.rate != null ? String(s.rate) : '',
     currency: s.currency,
@@ -150,7 +152,7 @@ function toPayload(
     name: form.name.trim(),
     initials: form.initials.trim() || undefined,
     hue: form.hue,
-    tz: form.tz.trim(),
+    tz: coerceAppTimezone(form.tz),
     meetUrl,
     rate: rate != null && !Number.isNaN(rate) ? rate : null,
     note: form.note.trim() || null,
@@ -297,7 +299,7 @@ export function StudentDrawer({
   const setReplenishId = useSetAtom(balanceReplenishStudentIdAtom);
   const setCorrectionId = useSetAtom(balanceCorrectionStudentIdAtom);
   const store = useAppStore();
-  const defaultTz = tutor?.timezone ?? 'UTC';
+  const defaultTz = useAtomValue(tutorTimezoneAtom);
 
   const [form, setForm] = useState<StudentFormValues>(() =>
     mode === 'edit' && existing ? fromStudent(existing) : emptyForm(defaultTz),
@@ -553,9 +555,9 @@ export function StudentDrawer({
     if (!previewStudent) return [];
     const map = new Map(allStudents.map((s) => [s.id, s]));
     map.set(previewStudent.id, previewStudent);
-    const rows = buildJournalRows(movements, map, tutor?.timezone ?? 'UTC');
+    const rows = buildJournalRows(movements, map, defaultTz);
     return attachRunningBalance(rows);
-  }, [allStudents, movements, previewStudent, tutor?.timezone]);
+  }, [allStudents, movements, previewStudent, defaultTz]);
 
   const onBalanceKindChange = (next: BalanceKind) => {
     if (readOnly || billingDependent) return;
@@ -999,12 +1001,7 @@ export function StudentDrawer({
             <DrawerSpoiler title="Контакты и ставка">
               <label className="field">
                 <span className="field__label">Часовой пояс</span>
-                <input
-                  className="field__control"
-                  value={form.tz}
-                  onChange={(e) => set('tz', e.target.value)}
-                  placeholder="Europe/Moscow"
-                />
+                <TimezoneSelect value={form.tz} onChange={(tz) => set('tz', tz)} />
               </label>
               <label className="field">
                 <span className="field__label">Ссылка Meet</span>

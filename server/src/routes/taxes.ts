@@ -6,6 +6,7 @@ import { validate } from '../validate.js';
 import { requireAuth } from '../middleware/requireAuth.js';
 import { getNbrbApiBase } from '../config.js';
 import { convertToByn, fetchNbrbRate } from '../nbrb.js';
+import { parseDateOnly, wallClockToUtc } from '../scheduleSlots.js';
 import { assertActiveStudentOwned } from '../studentAccess.js';
 import {
   isTaxableIncomeMovement,
@@ -220,8 +221,26 @@ taxesRouter.post('/', async (req, res, next) => {
       );
     }
 
+    const tutor = await query<{
+      timezone: string;
+      tax_display_currency: 'BYN' | 'none';
+    }>(
+      'SELECT timezone, tax_display_currency FROM tutors WHERE id = $1',
+      [req.tutorId],
+    );
+    const timezone = tutor.rows[0]?.timezone ?? 'UTC';
+    const convertToBynEnabled = tutor.rows[0]?.tax_display_currency === 'BYN';
+
     const amount = roundMoney(body.amount);
-    const occurredAt = `${body.receivedOn}T12:00:00.000Z`;
+    const received = parseDateOnly(body.receivedOn);
+    const occurredAt = wallClockToUtc(
+      received.year,
+      received.month,
+      received.day,
+      12,
+      0,
+      timezone,
+    ).toISOString();
 
     await client.query('BEGIN');
 
@@ -253,15 +272,6 @@ taxesRouter.post('/', async (req, res, next) => {
 
     await client.query('COMMIT');
 
-    const tutor = await query<{
-      timezone: string;
-      tax_display_currency: 'BYN' | 'none';
-    }>(
-      'SELECT timezone, tax_display_currency FROM tutors WHERE id = $1',
-      [req.tutorId],
-    );
-    const timezone = tutor.rows[0]?.timezone ?? 'UTC';
-    const convertToBynEnabled = tutor.rows[0]?.tax_display_currency === 'BYN';
     const row = await loadTaxMovementRow(movementId, req.tutorId!);
     if (!row) {
       throw new AppError('INTERNAL', 500, 'Не удалось создать запись');
@@ -300,10 +310,10 @@ taxesRouter.get('/', async (req, res, next) => {
     const convertToBynEnabled = tutor.rows[0]?.tax_display_currency === 'BYN';
     const { from, to } = monthBoundsDates(q.month);
 
-    const params: unknown[] = [req.tutorId, from, to];
+    const params: unknown[] = [req.tutorId, from, to, timezone];
     let studentFilter = '';
     if (q.studentId) {
-      studentFilter = ' AND m.student_id = $4';
+      studentFilter = ' AND m.student_id = $5';
       params.push(q.studentId);
     }
 
@@ -316,8 +326,8 @@ taxesRouter.get('/', async (req, res, next) => {
        LEFT JOIN tax_replenishment_meta t ON t.balance_movement_id = m.id
        WHERE m.tutor_id = $1
          AND COALESCE(t.excluded, false) = false
-         AND COALESCE(m.received_on, m.occurred_at::date) >= $2::date
-         AND COALESCE(m.received_on, m.occurred_at::date) < $3::date
+         AND COALESCE(m.received_on, (m.occurred_at AT TIME ZONE $4)::date) >= $2::date
+         AND COALESCE(m.received_on, (m.occurred_at AT TIME ZONE $4)::date) < $3::date
          AND (
            (m.kind = 'replenish' AND m.prepaid_delta > 0)
            OR (

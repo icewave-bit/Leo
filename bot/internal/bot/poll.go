@@ -124,6 +124,12 @@ func (b *Bot) sendDueReminder(ctx context.Context, reminder tutorapi.DueReminder
 		}
 		text := b.formatVacationCancelled(*reminder.VacationCancelled, reminder.Role)
 		return b.sendReminder(ctx, reminder.TelegramUserID, text, reminder.Silent, nil)
+	case "dst":
+		if reminder.Dst == nil {
+			return fmt.Errorf("due dst reminder missing dst")
+		}
+		text := b.formatDstChange(*reminder.Dst, reminder.Role, time.Now())
+		return b.sendReminder(ctx, reminder.TelegramUserID, text, reminder.Silent, nil)
 	default:
 		return fmt.Errorf("unknown reminder kind %q", reminder.Kind)
 	}
@@ -163,6 +169,10 @@ func dueStartUTC(reminder tutorapi.DueReminder) string {
 		if reminder.VacationCancelled != nil {
 			return reminder.VacationCancelled.RestoredFromDate
 		}
+	case "dst":
+		if reminder.Dst != nil {
+			return reminder.Dst.TransitionAt
+		}
 	default:
 		if reminder.Lesson != nil {
 			return reminder.Lesson.StartUTC
@@ -196,6 +206,10 @@ func dueEntityID(reminder tutorapi.DueReminder) string {
 	case "vacation_cancelled":
 		if reminder.VacationCancelled != nil {
 			return reminder.VacationCancelled.ID
+		}
+	case "dst":
+		if reminder.Dst != nil {
+			return reminder.Dst.ID
 		}
 	default:
 		if reminder.Lesson != nil {

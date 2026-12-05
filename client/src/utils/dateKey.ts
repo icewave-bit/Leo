@@ -5,9 +5,9 @@ export function dateLocaleForWeekStart(weekStartsOn: WeekStartsOn): string {
   return weekStartsOn === 'sunday' ? 'en-US' : 'en-GB';
 }
 
-export function todayDateKey(): string {
-  const n = new Date();
-  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+/** Today's YYYY-MM-DD in `timezone`, regardless of the browser's zone. */
+export function todayDateKey(timezone: string, now: Date = new Date()): string {
+  return dateKeyInTz(now, timezone);
 }
 
 /** Format YYYY-MM-DD for display (order follows week start: EU vs US). */

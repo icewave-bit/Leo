@@ -486,4 +486,107 @@ describe('taxes', () => {
 
     expect(list.body.length).toBe(0);
   });
+
+  it('buckets a top-up without received_on by tutor midnight, not UTC, and keeps an explicit receipt day', async () => {
+    const { agent, tutorId } = await registerTutor(app, { timezone: 'Europe/Moscow' });
+    const { query } = await import('../db.js');
+
+    const studentRes = await agent
+      .post('/api/students')
+      .send({
+        name: 'UTC Lag',
+        hue: 200,
+        balanceKind: 'money',
+        currency: 'EUR',
+        prepaid: 0,
+        debt: 0,
+        rate: 50,
+        isGroup: false,
+        members: [],
+      })
+      .expect(201);
+    const studentId = studentRes.body.id as string;
+
+    // 31 Mar 22:30 UTC = 1 Apr 01:30 Moscow — UTC month is March, tutor month is April.
+    const lateUtc = '2026-03-31T22:30:00.000Z';
+    const withoutReceipt = await query<{ id: string }>(
+      `INSERT INTO balance_movements (
+         tutor_id, student_id, occurred_at, received_on, kind,
+         prepaid_delta, debt_delta, prepaid_after, debt_after, balance_kind
+       ) VALUES ($1, $2, $3, NULL, 'replenish', 40, 0, 40, 0, 'money')
+       RETURNING id`,
+      [tutorId, studentId, lateUtc],
+    );
+    const withReceipt = await query<{ id: string }>(
+      `INSERT INTO balance_movements (
+         tutor_id, student_id, occurred_at, received_on, kind,
+         prepaid_delta, debt_delta, prepaid_after, debt_after, balance_kind
+       ) VALUES ($1, $2, $3, '2026-03-31', 'replenish', 60, 0, 100, 0, 'money')
+       RETURNING id`,
+      [tutorId, studentId, lateUtc],
+    );
+
+    const march = await agent
+      .get(`/api/taxes?month=2026-03&studentId=${studentId}`)
+      .expect(200);
+    const april = await agent
+      .get(`/api/taxes?month=2026-04&studentId=${studentId}`)
+      .expect(200);
+
+    expect(march.body.map((r: { movementId: string }) => r.movementId)).toEqual([
+      withReceipt.rows[0]!.id,
+    ]);
+    expect(april.body.map((r: { movementId: string }) => r.movementId)).toEqual([
+      withoutReceipt.rows[0]!.id,
+    ]);
+    expect(march.body[0].replenishmentDate).toBe('2026-03-31');
+    expect(april.body[0].replenishmentDate).toBe('2026-04-01');
+
+    // Stored calendar day is untouched — only the month filter changed.
+    const stored = await query<{ received_on: string | null }>(
+      `SELECT received_on::text AS received_on FROM balance_movements WHERE id = $1`,
+      [withReceipt.rows[0]!.id],
+    );
+    expect(stored.rows[0]?.received_on?.slice(0, 10)).toBe('2026-03-31');
+  });
+
+  it('stores a manual tax entry at noon in the tutor zone so the receipt day stays local', async () => {
+    const { agent } = await registerTutor(app, { timezone: 'Asia/Tokyo' });
+
+    const studentRes = await agent
+      .post('/api/students')
+      .send({
+        name: 'Tokyo Tax',
+        hue: 210,
+        balanceKind: 'money',
+        currency: 'EUR',
+        prepaid: 0,
+        debt: 0,
+        rate: 50,
+        isGroup: false,
+        members: [],
+      })
+      .expect(201);
+    const studentId = studentRes.body.id as string;
+
+    const created = await agent
+      .post('/api/taxes')
+      .send({
+        studentId,
+        receivedOn: '2026-05-10',
+        currency: 'EUR',
+        amount: 25,
+      })
+      .expect(201);
+
+    expect(created.body.replenishmentDate).toBe('2026-05-10');
+    // Noon JST = 03:00Z; noon UTC would still be 05-10 in Tokyo, but 23:00Z would be 05-11.
+    expect(created.body.occurredAt).toBe('2026-05-10T03:00:00.000Z');
+
+    const may = await agent
+      .get(`/api/taxes?month=2026-05&studentId=${studentId}`)
+      .expect(200);
+    expect(may.body).toHaveLength(1);
+    expect(may.body[0].movementId).toBe(created.body.movementId);
+  });
 });

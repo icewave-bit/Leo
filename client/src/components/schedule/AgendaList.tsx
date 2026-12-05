@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import { useAtomValue } from 'jotai';
-import { tutorAtom } from '../../atoms/auth';
+import { tutorAtom, tutorTimezoneAtom } from '../../atoms/auth';
 import { lessonsAtom, personalEventsAtom, weekStartAtom } from '../../atoms/schedule';
 import { usePersonalEventGroupMap } from '../../hooks/usePersonalEventGroupMap';
 import { useStudentMap } from '../../hooks/useStudentMap';
@@ -36,7 +36,7 @@ export function AgendaList({
   const tutor = useAtomValue(tutorAtom);
   const studentMap = useStudentMap();
   const groupMap = usePersonalEventGroupMap();
-  const tz = tutor?.timezone ?? 'UTC';
+  const tz = useAtomValue(tutorTimezoneAtom);
   const weekStartsOn = tutor?.weekStartsOn ?? 'monday';
   const outline = tutor?.personalEventOutline ?? 'tab';
   const { full: daysFull } = weekDayNames(weekStartsOn);

@@ -124,6 +124,16 @@ type VacationCancelled struct {
 	RestoredFromDate string `json:"restoredFromDate"`
 }
 
+type DstChange struct {
+	ID             string `json:"id"`
+	TransitionAt   string `json:"transitionAt"`
+	Zone           string `json:"zone"`
+	FromOffsetMin  int    `json:"fromOffsetMin"`
+	ToOffsetMin    int    `json:"toOffsetMin"`
+	OtherPartyName string `json:"otherPartyName"`
+	ZoneOwner      string `json:"zoneOwner"` // "self" | "other"
+}
+
 type DueReminder struct {
 	Kind              string             `json:"kind"`
 	TelegramUserID    int64              `json:"telegramUserId"`
@@ -138,6 +148,7 @@ type DueReminder struct {
 	Deleted           *LessonDeleted     `json:"deleted,omitempty"`
 	Vacation          *Vacation          `json:"vacation,omitempty"`
 	VacationCancelled *VacationCancelled `json:"vacationCancelled,omitempty"`
+	Dst               *DstChange         `json:"dst,omitempty"`
 }
 
 type SentReminder struct {
@@ -187,9 +198,10 @@ type BotStudent struct {
 	Balance          StudentBalance `json:"balance"`
 }
 
+// OpenSlotRange is in minutes from local midnight of OpenSlots.Timezone; EndMinutes is exclusive.
 type OpenSlotRange struct {
-	StartHour int `json:"startHour"`
-	EndHour   int `json:"endHour"`
+	StartMinutes int `json:"startMinutes"`
+	EndMinutes   int `json:"endMinutes"`
 }
 
 type OpenSlotsDay struct {

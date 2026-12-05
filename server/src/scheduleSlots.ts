@@ -1,4 +1,15 @@
 import type { WeekStartsOn } from './types.js';
+import { isAppTimezone, resolveAppTimezone } from './timezones.js';
+
+/** True when `tz` is in the app timezone catalog. */
+export function isValidTimezone(tz: string): boolean {
+  return isAppTimezone(tz);
+}
+
+/** Catalog zone, or `fallback` (also coerced) when the stored value is junk / free text. */
+export function resolveTimezone(tz: string | null | undefined, fallback: string): string {
+  return resolveAppTimezone(tz, fallback);
+}
 
 function zonedParts(
   d: Date,

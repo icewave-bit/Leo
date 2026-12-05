@@ -363,11 +363,7 @@ func (b *Bot) formatOpenSlots(slots tutorapi.OpenSlots, weekOffset int) string {
 		any = true
 		parts := make([]string, 0, len(day.Ranges))
 		for _, r := range day.Ranges {
-			endLabel := fmt.Sprintf("%02d:00", r.EndHour)
-			if r.EndHour == 24 {
-				endLabel = "24:00"
-			}
-			parts = append(parts, fmt.Sprintf("%02d:00–%s", r.StartHour, endLabel))
+			parts = append(parts, formatMinutesClock(r.StartMinutes)+"–"+formatMinutesClock(r.EndMinutes))
 		}
 		rows.WriteString(fmt.Sprintf("\n| %s | %s |", formatDateLabel(day.Date, slots.Timezone), strings.Join(parts, ", ")))
 	}
@@ -530,6 +526,115 @@ func formatCalendarDate(date string) string {
 		return date
 	}
 	return t.Format("02.01")
+}
+
+func (b *Bot) formatDstChange(notice tutorapi.DstChange, role string, now time.Time) string {
+	at, err := time.Parse(time.RFC3339Nano, notice.TransitionAt)
+	if err != nil {
+		at, err = time.Parse(time.RFC3339, notice.TransitionAt)
+	}
+	dateLabel := notice.TransitionAt
+	daysLabel := ""
+	if err == nil {
+		// Relative day + date both use the transitioning zone's calendar, not wall-clock/24h chunks.
+		loc := loadLocation(notice.Zone)
+		atLocal := at.In(loc)
+		dateLabel = atLocal.Format("02.01")
+		atDay := time.Date(atLocal.Year(), atLocal.Month(), atLocal.Day(), 0, 0, 0, 0, loc)
+		nowLocal := now.In(loc)
+		nowDay := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, loc)
+		days := int(atDay.Sub(nowDay).Hours() / 24)
+		if days < 0 {
+			days = 0
+		}
+		daysLabel = formatDaysUntil(days)
+	}
+	deltaH := (notice.ToOffsetMin - notice.FromOffsetMin) / 60
+	shift := formatHourShift(deltaH)
+	season := dstSeasonLabel(deltaH)
+
+	var buf strings.Builder
+	buf.WriteString(mdHeading("Смена часового пояса"))
+	buf.WriteString("\n\n")
+	if daysLabel != "" {
+		buf.WriteString(daysLabel)
+		buf.WriteString(" (")
+		buf.WriteString(dateLabel)
+		buf.WriteString(") ")
+	}
+	buf.WriteString(dstZonePhrase(notice, role))
+	buf.WriteString(" — переход на ")
+	buf.WriteString(season)
+	buf.WriteString(" время (")
+	buf.WriteString(shift)
+	buf.WriteString(").\n\nЛокальное время может сдвинуться — проверьте расписание.")
+	return buf.String()
+}
+
+func dstSeasonLabel(deltaH int) string {
+	if deltaH > 0 {
+		return "летнее"
+	}
+	if deltaH < 0 {
+		return "зимнее"
+	}
+	return "другое"
+}
+
+func dstZonePhrase(notice tutorapi.DstChange, role string) string {
+	if notice.ZoneOwner == "self" {
+		return "в вашем поясе"
+	}
+	name := strings.TrimSpace(notice.OtherPartyName)
+	if role == "student" {
+		if name != "" {
+			return "в поясе репетитора **" + mdEscape(name) + "**"
+		}
+		return "в поясе репетитора"
+	}
+	if name != "" {
+		return "в поясе ученика **" + mdEscape(name) + "**"
+	}
+	return "в поясе ученика"
+}
+
+func formatDaysUntil(days int) string {
+	switch days {
+	case 0:
+		return "Сегодня"
+	case 1:
+		return "Завтра"
+	}
+	mod100 := days % 100
+	mod10 := days % 10
+	word := "дней"
+	if mod100 < 11 || mod100 > 14 {
+		switch mod10 {
+		case 1:
+			word = "день"
+		case 2, 3, 4:
+			word = "дня"
+		}
+	}
+	return fmt.Sprintf("Через %d %s", days, word)
+}
+
+func formatHourShift(deltaH int) string {
+	if deltaH > 0 {
+		return fmt.Sprintf("+%d ч", deltaH)
+	}
+	if deltaH < 0 {
+		return fmt.Sprintf("%s%d ч", minusSign, -deltaH)
+	}
+	return "0 ч"
+}
+
+func loadLocation(timezone string) *time.Location {
+	loc, err := time.LoadLocation(timezone)
+	if err != nil {
+		return time.UTC
+	}
+	return loc
 }
 
 func (b *Bot) formatLessonCreated(notice tutorapi.LessonCreated, timezone string, forStudent bool) string {

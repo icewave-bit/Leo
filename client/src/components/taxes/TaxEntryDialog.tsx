@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import { api } from '../../api/client';
-import { tutorAtom } from '../../atoms/auth';
+import { tutorAtom, tutorTimezoneAtom } from '../../atoms/auth';
 import { fmtDateKey, parseDateKey, todayDateKey } from '../../utils/dateKey';
 import { CURRENCIES, type AppCurrency } from '../../utils/currencies';
 import type { ViewStudent } from '../../utils/schedule';
@@ -29,12 +29,13 @@ export function TaxEntryDialog({
   onCreated,
 }: TaxEntryDialogProps) {
   const tutor = useAtomValue(tutorAtom);
+  const timezone = useAtomValue(tutorTimezoneAtom);
   const weekStartsOn = tutor?.weekStartsOn ?? 'monday';
   const titleId = useId();
   const amountRef = useRef<HTMLInputElement>(null);
   const [studentId, setStudentId] = useState<string | null>(defaultStudentId);
   const [receivedOn, setReceivedOn] = useState(() =>
-    fmtDateKey(todayDateKey(), weekStartsOn),
+    fmtDateKey(todayDateKey(timezone), weekStartsOn),
   );
   const [currency, setCurrency] = useState<AppCurrency>('EUR');
   const [amount, setAmount] = useState('');
@@ -48,12 +49,12 @@ export function TaxEntryDialog({
   useEffect(() => {
     if (!open) return;
     setStudentId(defaultStudentId ?? students[0]?.id ?? null);
-    setReceivedOn(fmtDateKey(todayDateKey(), weekStartsOn));
+    setReceivedOn(fmtDateKey(todayDateKey(timezone), weekStartsOn));
     setAmount('');
     setError(null);
     setSaving(false);
     window.setTimeout(() => amountRef.current?.focus(), 0);
-  }, [open, defaultStudentId, students, weekStartsOn]);
+  }, [open, defaultStudentId, students, weekStartsOn, timezone]);
 
   useEffect(() => {
     if (selectedStudent) setCurrency(selectedStudent.currency as AppCurrency);

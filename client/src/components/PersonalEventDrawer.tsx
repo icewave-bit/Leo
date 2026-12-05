@@ -13,7 +13,7 @@ import {
   recurringPersonalSchedulesAtom,
   weekStartAtom,
 } from '../atoms/schedule';
-import { tutorAtom } from '../atoms/auth';
+import { tutorAtom, tutorTimezoneAtom } from '../atoms/auth';
 import { ConfirmDialog } from './ConfirmDialog';
 import { DurationMinField, EVENT_DURATION_PRESETS } from './DurationMinField';
 import { PersonalEventTitleField } from './PersonalEventTitleField';
@@ -61,7 +61,7 @@ export function PersonalEventDrawer({
   const recurring = useAtomValue(recurringPersonalSchedulesAtom);
   const tutor = useAtomValue(tutorAtom);
   const weekStart = useAtomValue(weekStartAtom);
-  const tz = tutor?.timezone ?? 'UTC';
+  const tz = useAtomValue(tutorTimezoneAtom);
   const weekStartsOn = tutor?.weekStartsOn ?? 'monday';
   const { full: daysFull, short: daysShort } = weekDayNames(weekStartsOn);
   const dates = weekDates(weekStart, tz);

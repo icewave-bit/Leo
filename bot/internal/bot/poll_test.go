@@ -312,6 +312,45 @@ func TestPollOnce_sendsDeletedNotice(t *testing.T) {
 	assert.Len(t, msg.messages(), 1)
 }
 
+func TestPollOnce_sendsDstNotice(t *testing.T) {
+	msg := &mockMessenger{}
+	mon := &mockMonitor{
+		due: []tutorapi.DueReminder{{
+			Kind:           "dst",
+			TelegramUserID: 77,
+			Role:           "tutor",
+			Timezone:       "Europe/Moscow",
+			Silent:         false,
+			Dst: &tutorapi.DstChange{
+				ID:             "33333333-3333-5333-8333-333333333333",
+				TransitionAt:   "2026-03-29T01:00:00.000Z",
+				Zone:           "Europe/Berlin",
+				FromOffsetMin:  60,
+				ToOffsetMin:    120,
+				OtherPartyName: "Leo",
+				ZoneOwner:      "other",
+			},
+		}},
+	}
+	b, err := New(Config{
+		TelegramClient: msg,
+		Monitor:        mon,
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		PollInterval:   time.Minute,
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, b.pollOnce(context.Background()))
+	require.Len(t, msg.messages(), 1)
+	out := msg.messages()[0]
+	assert.Equal(t, int64(77), out.ChatID)
+	assert.Contains(t, out.RichMessage.Markdown, "Смена часового пояса")
+	assert.Contains(t, out.RichMessage.Markdown, "**Leo**")
+	require.Len(t, mon.markedSent, 1)
+	assert.Equal(t, "dst", mon.markedSent[0].Kind)
+	assert.Equal(t, "33333333-3333-5333-8333-333333333333", mon.markedSent[0].EntityID)
+}
+
 func TestPollOnce_sendsVacationNotice(t *testing.T) {
 	next := "2026-10-21T12:00:00Z"
 	msg := &mockMessenger{}

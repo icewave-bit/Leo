@@ -35,3 +35,18 @@ export const balanceCorrectionStudentIdAtom = atom<string | null>(null);
 export const studentLessonsBumpAtom = atom(0);
 /** Как показывать баланс в списке: деньги (основа) или уроки (из денег). */
 export const studentsBalanceDisplayAtom = atom<BalanceKind>('money');
+
+export type DstNoticePayload = {
+  noticeKey: string;
+  transitions: Array<{
+    zone: string;
+    at: string;
+    fromOffsetMin: number;
+    toOffsetMin: number;
+  }>;
+  students: Array<{ id: string; name: string }>;
+};
+
+/** Unread DST in-app notice for the schedule dialog; null = none / dismissed for session. */
+export const dstNoticeAtom = atom<DstNoticePayload | null>(null);
+export const dstNoticeOpenAtom = atom(false);

@@ -337,7 +337,7 @@ describe('bot due reminders', () => {
   });
 
   it('returns a student reminder independently of tutor notify flags', async () => {
-    const { agent, tutorId } = await registerTutor(app, { timezone: 'UTC' });
+    const { agent, tutorId } = await registerTutor(app, { timezone: 'Europe/Moscow' });
     await agent.patch('/api/auth/me').send({ telegramNotify: { enabled: false } }).expect(200);
     const student = await agent
       .post('/api/students')
@@ -347,6 +347,7 @@ describe('bot due reminders', () => {
         currency: 'EUR',
         prepaid: 0,
         debt: 0,
+        tz: 'Asia/Tokyo',
         telegramUsername: 'stu_due_1',
         meetUrl: 'https://meet.google.com/stu-dent-link',
       })
@@ -371,10 +372,59 @@ describe('bot due reminders', () => {
       kind: 'lesson',
       telegramUserId: 9001,
       role: 'student',
+      timezone: 'Asia/Tokyo',
       leadMinutes: 30,
       silent: false,
       lesson: { id: lessonId, meetUrl: 'https://meet.google.com/stu-dent-link' },
     });
+  });
+
+  it('queues created notices with the student zone while keeping the tutor zone for the tutor', async () => {
+    const { agent } = await registerTutor(app, { timezone: 'Europe/Moscow' });
+    await linkTelegram(agent, app, '424401');
+    const student = await agent
+      .post('/api/students')
+      .send({
+        name: 'Tokyo Student',
+        hue: 200,
+        currency: 'EUR',
+        prepaid: 0,
+        debt: 0,
+        tz: 'Asia/Tokyo',
+        telegramUsername: 'stu_tz_created',
+        meetUrl: 'https://meet.google.com/stu-tz',
+      })
+      .expect(201);
+
+    await request(app)
+      .post('/api/bot/student/register')
+      .set('Authorization', `Bearer ${botToken()}`)
+      .send({ telegramUserId: '9010', telegramUsername: 'stu_tz_created' })
+      .expect(200);
+
+    const startUtc = new Date(Date.now() + 2 * 3600_000).toISOString();
+    const lesson = await agent
+      .post('/api/lessons')
+      .send({ studentId: student.body.id, startUtc, durationMin: 60 })
+      .expect(201);
+
+    const reminders = (await listDueReminders(new Date())).filter((r) => r.kind === 'created');
+    expect(reminders).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          role: 'tutor',
+          telegramUserId: 424401,
+          timezone: 'Europe/Moscow',
+          created: expect.objectContaining({ lessonId: lesson.body.id }),
+        }),
+        expect.objectContaining({
+          role: 'student',
+          telegramUserId: 9010,
+          timezone: 'Asia/Tokyo',
+          created: expect.objectContaining({ lessonId: lesson.body.id }),
+        }),
+      ]),
+    );
   });
 
   it('GET /api/bot/reminders/due then POST /sent hides the reminder', async () => {
@@ -1252,5 +1302,108 @@ describe('bot due reminders', () => {
       `UPDATE telegram_notification_outbox SET available_at = now() + interval '10 minutes'`,
     );
     expect((await listDueReminders(new Date())).filter((r) => r.kind === 'created')).toEqual([]);
+  });
+
+  it('returns dst notices for tutor and student when student zone transitions', async () => {
+    const { agent, tutorId } = await registerTutor(app, {
+      timezone: 'Europe/Moscow',
+      name: 'Moscow Tutor',
+    });
+    await linkTelegram(agent, app, '424501');
+    const student = await agent
+      .post('/api/students')
+      .send({
+        name: 'Berlin Student',
+        hue: 200,
+        currency: 'EUR',
+        prepaid: 0,
+        debt: 0,
+        tz: 'Europe/Berlin',
+        telegramUsername: 'stu_dst_1',
+        meetUrl: 'https://meet.google.com/dst-test',
+      })
+      .expect(201);
+
+    await request(app)
+      .post('/api/bot/student/register')
+      .set('Authorization', `Bearer ${botToken()}`)
+      .send({ telegramUserId: '9101', telegramUsername: 'stu_dst_1' })
+      .expect(200);
+
+    const now = new Date('2026-03-22T12:00:00.000Z');
+    await insertLesson({
+      tutorId,
+      studentId: student.body.id,
+      startUtc: new Date('2026-03-30T10:00:00.000Z'),
+    });
+
+    const dst = (await listDueReminders(now)).filter((r) => r.kind === 'dst');
+    expect(dst).toHaveLength(2);
+    expect(dst).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'dst',
+          telegramUserId: 424501,
+          role: 'tutor',
+          timezone: 'Europe/Moscow',
+          dst: expect.objectContaining({
+            zone: 'Europe/Berlin',
+            fromOffsetMin: 60,
+            toOffsetMin: 120,
+            otherPartyName: 'Berlin Student',
+            zoneOwner: 'other',
+            transitionAt: '2026-03-29T01:00:00.000Z',
+          }),
+        }),
+        expect.objectContaining({
+          kind: 'dst',
+          telegramUserId: 9101,
+          role: 'student',
+          timezone: 'Europe/Berlin',
+          dst: expect.objectContaining({
+            zone: 'Europe/Berlin',
+            zoneOwner: 'self',
+            otherPartyName: 'Moscow Tutor',
+          }),
+        }),
+      ]),
+    );
+
+    await request(app)
+      .post('/api/bot/reminders/sent')
+      .set('Authorization', `Bearer ${botToken()}`)
+      .send({
+        reminders: dst.map((r) => ({
+          telegramUserId: r.telegramUserId,
+          kind: 'dst',
+          entityId: r.dst!.id,
+        })),
+      })
+      .expect(204);
+    expect((await listDueReminders(now)).filter((r) => r.kind === 'dst')).toEqual([]);
+  });
+
+  it('does not return dst notices for Moscow-only zones', async () => {
+    const { agent, tutorId } = await registerTutor(app, { timezone: 'Europe/Moscow' });
+    await linkTelegram(agent, app, '424502');
+    const student = await agent
+      .post('/api/students')
+      .send({
+        name: 'Minsk Student',
+        hue: 120,
+        currency: 'EUR',
+        prepaid: 0,
+        debt: 0,
+        tz: 'Europe/Moscow',
+        meetUrl: 'https://meet.google.com/msk',
+      })
+      .expect(201);
+    const now = new Date('2026-03-22T12:00:00.000Z');
+    await insertLesson({
+      tutorId,
+      studentId: student.body.id,
+      startUtc: new Date('2026-03-30T10:00:00.000Z'),
+    });
+    expect((await listDueReminders(now)).filter((r) => r.kind === 'dst')).toEqual([]);
   });
 });

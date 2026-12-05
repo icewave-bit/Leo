@@ -152,13 +152,10 @@ export function occurredDateKey(iso: string, timezone: string): string {
 }
 
 export function movementReceivedDate(
-  receivedOn: string | Date | null,
+  receivedOn: string | null,
   occurredAt: string,
   timezone: string,
 ): string {
-  if (receivedOn instanceof Date) {
-    return receivedOn.toISOString().slice(0, 10);
-  }
   if (typeof receivedOn === 'string' && receivedOn.length >= 10) {
     return receivedOn.slice(0, 10);
   }

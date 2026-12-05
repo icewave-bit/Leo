@@ -272,6 +272,95 @@ func TestFormatLessonDeleted_series(t *testing.T) {
 	assert.Contains(t, text, "Все последующие уроки отменены")
 }
 
+func TestFormatDstChange_tutorOtherZone(t *testing.T) {
+	b := &Bot{}
+	now := time.Date(2026, 3, 22, 12, 0, 0, 0, time.UTC)
+	text := b.formatDstChange(tutorapi.DstChange{
+		TransitionAt:   "2026-03-29T01:00:00.000Z",
+		Zone:           "Europe/Berlin",
+		FromOffsetMin:  60,
+		ToOffsetMin:    120,
+		OtherPartyName: "Berlin Student",
+		ZoneOwner:      "other",
+	}, "tutor", now)
+	assert.Contains(t, text, "Смена часового пояса")
+	assert.Contains(t, text, "Через 7 дней")
+	assert.Contains(t, text, "(29.03)")
+	assert.Contains(t, text, "в поясе ученика **Berlin Student**")
+	assert.Contains(t, text, "переход на летнее время")
+	assert.Contains(t, text, "+1 ч")
+	assert.Contains(t, text, "проверьте расписание")
+	assert.NotContains(t, text, "UTC")
+	assert.NotContains(t, text, "летнее/зимнее")
+}
+
+func TestFormatDstChange_studentSelfZone(t *testing.T) {
+	b := &Bot{}
+	now := time.Date(2026, 3, 22, 12, 0, 0, 0, time.UTC)
+	text := b.formatDstChange(tutorapi.DstChange{
+		TransitionAt:   "2026-03-29T01:00:00.000Z",
+		Zone:           "Europe/Berlin",
+		FromOffsetMin:  60,
+		ToOffsetMin:    120,
+		OtherPartyName: "Moscow Tutor",
+		ZoneOwner:      "self",
+	}, "student", now)
+	assert.Contains(t, text, "в вашем поясе")
+	assert.Contains(t, text, "переход на летнее время")
+	assert.Contains(t, text, "+1 ч")
+	assert.NotContains(t, text, "Moscow Tutor")
+}
+
+func TestFormatDstChange_dateUsesNoticeZone(t *testing.T) {
+	b := &Bot{}
+	// Sydney spring-forward is 2026-10-04 03:00 AEDT = 2026-10-03T16:00:00Z.
+	// That same instant is still 03.10 in Europe/Moscow, so a viewer-TZ label is the wrong day.
+	now := time.Date(2026, 9, 27, 12, 0, 0, 0, time.UTC)
+	text := b.formatDstChange(tutorapi.DstChange{
+		TransitionAt:   "2026-10-03T16:00:00.000Z",
+		Zone:           "Australia/Sydney",
+		FromOffsetMin:  600,
+		ToOffsetMin:    660,
+		OtherPartyName: "Sydney Student",
+		ZoneOwner:      "other",
+	}, "tutor", now)
+	assert.Contains(t, text, "(04.10)")
+	assert.NotContains(t, text, "(03.10)")
+	assert.Contains(t, text, "в поясе ученика **Sydney Student**")
+}
+
+func TestFormatDstChange_sameLocalDayIsToday(t *testing.T) {
+	b := &Bot{}
+	// Transition at 03:00 Berlin on 29.03; send notice earlier the same local morning.
+	// Hour-ceil would still say "Завтра"; calendar day in notice.Zone must say "Сегодня".
+	now := time.Date(2026, 3, 29, 0, 30, 0, 0, time.UTC) // 01:30 Berlin
+	text := b.formatDstChange(tutorapi.DstChange{
+		TransitionAt:  "2026-03-29T01:00:00.000Z", // 02:00 CET → 03:00 CEST
+		Zone:          "Europe/Berlin",
+		FromOffsetMin: 60,
+		ToOffsetMin:   120,
+		ZoneOwner:     "self",
+	}, "tutor", now)
+	assert.Contains(t, text, "Сегодня")
+	assert.Contains(t, text, "(29.03)")
+	assert.NotContains(t, text, "Завтра")
+}
+
+func TestFormatDstChange_autumnBack(t *testing.T) {
+	b := &Bot{}
+	now := time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)
+	text := b.formatDstChange(tutorapi.DstChange{
+		TransitionAt:  "2026-10-25T01:00:00.000Z",
+		Zone:          "Europe/Berlin",
+		FromOffsetMin: 120,
+		ToOffsetMin:   60,
+		ZoneOwner:     "self",
+	}, "tutor", now)
+	assert.Contains(t, text, "(25.10)")
+	assert.Contains(t, text, "переход на зимнее время")
+	assert.Contains(t, text, minusSign+"1 ч")
+}
+
 func TestFormatVacation_studentOwn(t *testing.T) {
 	b := &Bot{}
 	next := "2026-10-21T12:00:00Z"

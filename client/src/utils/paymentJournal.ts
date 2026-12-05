@@ -1,9 +1,9 @@
 import type { BalanceMovement, BalanceMovementKind, WeekStartsOn } from '../api/types';
-import { fmtDateParts } from './dateKey';
+import { addDaysToDateOnly, fmtDateParts } from './dateKey';
 import type { PaymentsPeriod } from '../atoms/payments';
 import { balanceDeltaAsLessons, balanceDeltaAsMoney } from './balanceConvert';
 import { fmtBalanceAmount, fmtBalanceNet, fmtLessonWhen } from './format';
-import type { ViewStudent } from './schedule';
+import { wallClockToUtc, type ViewStudent } from './schedule';
 
 export const MOVEMENT_LABELS: Record<BalanceMovementKind, string> = {
   replenish: 'Пополнение',
@@ -32,23 +32,18 @@ export function periodRange(
     if (dateKeyCompare(fromKey, toKey) > 0) {
       [fromParts, toParts] = [toParts, fromParts];
     }
-    const from = dayStartUtc(fromParts.y, fromParts.m, fromParts.d);
-    const to = dayStartUtc(toParts.y, toParts.m, toParts.d);
-    to.setUTCDate(to.getUTCDate() + 1);
-    return {
-      from: from.toISOString(),
-      to: to.toISOString(),
-      label: fmtDateRangeLabel(fromParts, toParts, weekStartsOn),
-    };
+    const fromKeyNorm = dateKeyFromParts(fromParts);
+    const toKeyNorm = dateKeyFromParts(toParts);
+    return span(
+      fromKeyNorm,
+      addDaysToDateOnly(toKeyNorm, 1),
+      timezone,
+      fmtDateRangeLabel(fromParts, toParts, weekStartsOn),
+    );
   }
 
   if (period === 'all') {
-    const from = new Date(0);
-    return {
-      from: from.toISOString(),
-      to: new Date(now.getTime() + 86_400_000).toISOString(),
-      label: 'Всё время',
-    };
+    return span('1970-01-01', '2100-01-01', timezone, 'Всё время');
   }
 
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -61,15 +56,19 @@ export function periodRange(
   const m = Number(parts.find((p) => p.type === 'month')?.value);
   const d = Number(parts.find((p) => p.type === 'day')?.value);
 
-  let fromDate: Date;
+  const todayKey = dateKeyFromParts({ y, m, d });
+  let fromKey: string;
+  let toKey: string;
   let label: string;
 
   if (period === 'week') {
-    fromDate = new Date(Date.UTC(y, m - 1, d));
-    fromDate.setUTCDate(fromDate.getUTCDate() - 6);
+    fromKey = addDaysToDateOnly(todayKey, -6);
+    toKey = addDaysToDateOnly(todayKey, 1);
     label = '7 дней';
   } else if (period === 'month') {
-    fromDate = new Date(Date.UTC(y, m - 1, 1));
+    fromKey = `${y}-${String(m).padStart(2, '0')}-01`;
+    const next = shiftMonth(y, m, 1);
+    toKey = `${next.y}-${String(next.m).padStart(2, '0')}-01`;
     label = new Intl.DateTimeFormat('ru-RU', {
       timeZone: timezone,
       month: 'long',
@@ -77,12 +76,41 @@ export function periodRange(
     }).format(now);
     label = label.replace(/^./, (c) => c.toUpperCase());
   } else {
-    fromDate = new Date(Date.UTC(y, m - 3, 1));
+    const start = shiftMonth(y, m, -2);
+    fromKey = `${start.y}-${String(start.m).padStart(2, '0')}-01`;
+    const next = shiftMonth(y, m, 1);
+    toKey = `${next.y}-${String(next.m).padStart(2, '0')}-01`;
     label = '3 месяца';
   }
 
-  const toDate = new Date(now.getTime() + 60_000);
-  return { from: fromDate.toISOString(), to: toDate.toISOString(), label };
+  return span(fromKey, toKey, timezone, label);
+}
+
+function span(
+  fromKey: string,
+  toKeyExclusive: string,
+  timezone: string,
+  label: string,
+): { from: string; to: string; label: string } {
+  return {
+    from: zonedMidnight(fromKey, timezone).toISOString(),
+    to: zonedMidnight(toKeyExclusive, timezone).toISOString(),
+    label,
+  };
+}
+
+function dateKeyFromParts(parts: { y: number; m: number; d: number }): string {
+  return `${parts.y}-${String(parts.m).padStart(2, '0')}-${String(parts.d).padStart(2, '0')}`;
+}
+
+function shiftMonth(year: number, month: number, delta: number): { y: number; m: number } {
+  const d = new Date(Date.UTC(year, month - 1 + delta, 1));
+  return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1 };
+}
+
+function zonedMidnight(dateKey: string, timezone: string): Date {
+  const { y, m, d } = parseDateKey(dateKey);
+  return wallClockToUtc(y, m, d, 0, 0, timezone);
 }
 
 function parseDateKey(key: string): { y: number; m: number; d: number } {
@@ -94,10 +122,6 @@ function dateKeyCompare(a: string, b: string): number {
   return a.localeCompare(b);
 }
 
-function dayStartUtc(y: number, m: number, d: number): Date {
-  return new Date(Date.UTC(y, m - 1, d));
-}
-
 function fmtDateRangeLabel(
   from: { y: number; m: number; d: number },
   to: { y: number; m: number; d: number },
@@ -107,6 +131,24 @@ function fmtDateRangeLabel(
   const b = fmtDateParts(to.y, to.m, to.d, weekStartsOn);
   if (from.y === to.y && from.m === to.m && from.d === to.d) return a;
   return `${a} – ${b}`;
+}
+
+/** Receipt day when the tutor picked one; otherwise the click time in the tutor timezone. */
+export function movementWhenLabel(
+  movement: Pick<BalanceMovement, 'occurredAt' | 'receivedOn'>,
+  timezone: string,
+): string {
+  const day = movement.receivedOn?.slice(0, 10);
+  if (day && /^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    const [y, m, d] = day.split('-').map(Number);
+    return new Intl.DateTimeFormat('ru-RU', {
+      timeZone: 'UTC',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    }).format(new Date(Date.UTC(y!, (m ?? 1) - 1, d ?? 1, 12)));
+  }
+  return fmtLessonWhen(movement.occurredAt, timezone);
 }
 
 export function dateKeyInTimezone(timezone: string, date: Date = new Date()): string {
@@ -260,7 +302,7 @@ export function enrichMovements(
       title,
       amountLabel: fmtDelta(amount, unitKind, currency),
       netLabel: fmtBalanceNet(m.prepaidAfter, m.debtAfter, unitKind, currency),
-      whenLabel: fmtLessonWhen(m.occurredAt, timezone),
+      whenLabel: movementWhenLabel(m, timezone),
       tone:
         m.kind === 'lesson_paid' && m.debtDelta > 0
           ? 'neutral'

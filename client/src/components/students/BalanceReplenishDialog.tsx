@@ -1,7 +1,7 @@
 import { useAtomValue } from 'jotai';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { BalanceKind } from '../../api/types';
-import { tutorAtom } from '../../atoms/auth';
+import { tutorAtom, tutorTimezoneAtom } from '../../atoms/auth';
 import { studentsAtom } from '../../atoms/schedule';
 import { useStudentActions } from '../../hooks/useStudentActions';
 import { useAppStore } from '../../hooks/useAppStore';
@@ -38,6 +38,7 @@ export function BalanceReplenishDialog({
   onOpenStudent,
 }: BalanceReplenishDialogProps) {
   const tutor = useAtomValue(tutorAtom);
+  const timezone = useAtomValue(tutorTimezoneAtom);
   const students = useAtomValue(studentsAtom);
   const preferred = tutor?.defaultReplenishBalanceKind ?? 'money';
   const weekStartsOn = tutor?.weekStartsOn ?? 'monday';
@@ -47,7 +48,7 @@ export function BalanceReplenishDialog({
   const inputRef = useRef<HTMLInputElement>(null);
   const kindTouchedRef = useRef(false);
   const [amount, setAmount] = useState('');
-  const [receivedOn, setReceivedOn] = useState(todayDateKey);
+  const [receivedOn, setReceivedOn] = useState(() => todayDateKey(timezone));
   const [dialogKind, setDialogKind] = useState<BalanceKind>(student.balanceKind);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -79,12 +80,12 @@ export function BalanceReplenishDialog({
     if (!open) return;
     kindTouchedRef.current = false;
     setAmount('');
-    setReceivedOn(todayDateKey());
+    setReceivedOn(todayDateKey(timezone));
     setError(null);
     setSaving(false);
     setDialogKind(billingPayer?.balanceKind ?? student.balanceKind);
     focusInput();
-  }, [open, student.id, billingPayer?.balanceKind, student.balanceKind, readonly]);
+  }, [open, student.id, billingPayer?.balanceKind, student.balanceKind, readonly, timezone]);
 
   useEffect(() => {
     if (!open) return;

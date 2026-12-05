@@ -30,9 +30,11 @@ import { PersonalEventOutlineField } from '../components/settings/PersonalEventO
 import { DefaultBlockHoursField } from '../components/settings/DefaultBlockHoursField';
 import { TelegramConnectField } from '../components/settings/TelegramConnectField';
 import { CurrentTimeIndicatorCard } from '../components/settings/CurrentTimeIndicatorCard';
+import { TimezoneSelect } from '../components/TimezoneSelect';
 import { DrawerSpoiler } from '../components/DrawerSpoiler';
 import { ACADEMIC_HOUR_PRESETS, academicHourHint } from '../utils/academicHour';
 import { TAX_DISPLAY_OPTIONS, TAX_RATE_PRESETS } from '../utils/taxSettings';
+import { coerceAppTimezone } from '../utils/timezones';
 
 export function SettingsPage() {
   const [tutor, setTutor] = useAtom(tutorAtom);
@@ -48,6 +50,7 @@ export function SettingsPage() {
   const [customMin, setCustomMin] = useState(String(tutor?.academicHourMin ?? 60));
   const [saving, setSaving] = useState(false);
   const [weekSaving, setWeekSaving] = useState(false);
+  const [timezoneSaving, setTimezoneSaving] = useState(false);
   const [replenishSaving, setReplenishSaving] = useState(false);
   const [taxSaving, setTaxSaving] = useState(false);
   const [blockSaving, setBlockSaving] = useState(false);
@@ -222,6 +225,26 @@ export function SettingsPage() {
     }
   };
 
+  const saveTimezone = async (timezone: string) => {
+    const next = coerceAppTimezone(timezone);
+    if (next === tutor.timezone) return;
+    setTimezoneSaving(true);
+    setError(null);
+    setSaved(false);
+    try {
+      const { tutor: updated } = await api.patchMe({ timezone: next });
+      setTutor(updated);
+      const anchor = store.get(weekStartAtom);
+      const { weekStart } = weekRangeUtc(anchor, updated.weekStartsOn, updated.timezone);
+      await loadSchedule(store.get, store.set, { anchor: weekStart });
+      setSaved(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Не удалось сохранить');
+    } finally {
+      setTimezoneSaving(false);
+    }
+  };
+
   return (
     <>
     <div className="page">
@@ -311,6 +334,22 @@ export function SettingsPage() {
               onChange={(kind) => void saveDefaultReplenishBalanceKind(kind)}
             />
           </div>
+          </section>
+
+          <section className="settings-card">
+            <SettingsCardHeader icon={SETTINGS_CARD_ICONS.timezone} title="Часовой пояс" />
+            <p className="settings-card__desc">
+              Календарный день репетитора: налоги, оплаты, «сегодня» в расписании и боте. Новый день
+              начинается в полночь этого пояса, не по UTC.
+            </p>
+            <label className="field">
+              <span className="field__label">Пояс</span>
+              <TimezoneSelect
+                value={tutor.timezone}
+                onChange={(tz) => void saveTimezone(tz)}
+                disabled={timezoneSaving}
+              />
+            </label>
           </section>
 
           <section className="settings-card">

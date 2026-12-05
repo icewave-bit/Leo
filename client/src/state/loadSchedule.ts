@@ -1,6 +1,6 @@
 import type { Getter, Setter } from 'jotai';
 import { api } from '../api/client';
-import { tutorAtom } from '../atoms/auth';
+import { tutorAtom, tutorTimezoneAtom } from '../atoms/auth';
 import {
   lessonsAtom,
   personalEventGroupsAtom,
@@ -67,8 +67,9 @@ export async function loadSchedule(
   set(scheduleLoadErrorAtom, null);
   try {
     const weekStartsOn = tutor.weekStartsOn ?? 'monday';
+    const timezone = get(tutorTimezoneAtom);
     const anchor = opts?.anchor ?? get(weekStartAtom);
-    const { from, to, weekStart } = weekRangeUtc(anchor, weekStartsOn, tutor.timezone);
+    const { from, to, weekStart } = weekRangeUtc(anchor, weekStartsOn, timezone);
 
     const [lessons, personalEvents] = await Promise.all([
       api.lessons(from, to),
@@ -77,7 +78,7 @@ export async function loadSchedule(
     if (seq !== loadScheduleSeq) return;
 
     if (opts?.lessonsOnly) {
-      applyWeekEvents(get, set, weekStart, lessons, personalEvents, tutor.timezone);
+      applyWeekEvents(get, set, weekStart, lessons, personalEvents, timezone);
       return;
     }
 
@@ -98,7 +99,7 @@ export async function loadSchedule(
     set(personalEventGroupsAtom, groups);
     set(scheduleSlotOverridesAtom, slotOverrides);
     set(vacationsAtom, vacationPage.vacations);
-    applyWeekEvents(get, set, weekStart, lessons, personalEvents, tutor.timezone);
+    applyWeekEvents(get, set, weekStart, lessons, personalEvents, timezone);
   } catch (err) {
     if (seq !== loadScheduleSeq) return;
     const message = err instanceof Error ? err.message : 'Не удалось загрузить расписание';

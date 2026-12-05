@@ -1,7 +1,7 @@
 import { useSetAtom } from 'jotai';
 import type { RecurrenceConfig } from '../api/types';
 import { api } from '../api/client';
-import { tutorAtom } from '../atoms/auth';
+import { tutorTimezoneAtom } from '../atoms/auth';
 import { personalEventTitlesAtom, recurringPersonalSchedulesAtom, weekStartAtom } from '../atoms/schedule';
 import { rememberPersonalEventTitle } from '../utils/personalEventTitles';
 import { loadSchedule } from '../state/loadSchedule';
@@ -26,9 +26,8 @@ export function useRecurringPersonalActions() {
     notes: string | null;
     recurrence: RecurrenceConfig;
   }) => {
-    const tutor = store.get(tutorAtom);
     const weekStart = store.get(weekStartAtom);
-    const timezone = tutor?.timezone ?? 'UTC';
+    const timezone = store.get(tutorTimezoneAtom);
     const startDate = resolveRecurrenceStartDate(
       weekStart,
       params.recurrence.weekdays,

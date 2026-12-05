@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
-import { tutorAtom } from '../../atoms/auth';
+import { tutorAtom, tutorTimezoneAtom } from '../../atoms/auth';
 import {
   analyticsCustomFromAtom,
   analyticsCustomToAtom,
@@ -52,7 +52,7 @@ export function AnalyticsDashboard() {
   const customFrom = useAtomValue(analyticsCustomFromAtom);
   const customTo = useAtomValue(analyticsCustomToAtom);
 
-  const tz = tutor?.timezone ?? 'UTC';
+  const tz = useAtomValue(tutorTimezoneAtom);
   const range = periodRange(period, tz, { from: customFrom, to: customTo }, new Date(), tutor?.weekStartsOn ?? 'monday');
 
   const kpis = useMemo(

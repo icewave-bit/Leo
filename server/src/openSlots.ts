@@ -6,6 +6,7 @@ import {
 import {
   addDaysToDateOnly,
   dateKeyInTz,
+  localStartMinutes,
   parseDateOnly,
   wallClockToUtc,
   zonedWeekRangeUtc,
@@ -17,21 +18,13 @@ export interface TimedOccupancy {
   durationMin: number;
 }
 
-export interface OpenSlotRange {
-  /** YYYY-MM-DD in tutor timezone */
+export interface OpenSlotsDay {
+  /** YYYY-MM-DD in the payload timezone */
   date: string;
   /** Calendar weekday Mon=0 … Sun=6 */
   weekday: number;
-  /** Inclusive start hour 0–23 */
-  startHour: number;
-  /** Exclusive end hour 1–24 */
-  endHour: number;
-}
-
-export interface OpenSlotsDay {
-  date: string;
-  weekday: number;
-  ranges: Array<{ startHour: number; endHour: number }>;
+  /** Minutes from local midnight; end is exclusive (1440 = end of day). */
+  ranges: Array<{ startMinutes: number; endMinutes: number }>;
 }
 
 function gridDayToCalendarDow(gridDay: number, weekStartsOn: WeekStartsOn): number {
@@ -144,7 +137,7 @@ export function computeOpenSlotsForWeek(input: {
     if (hidden.has(weekday)) continue;
 
     const busy = occupied.get(date) ?? new Set<number>();
-    const ranges: Array<{ startHour: number; endHour: number }> = [];
+    const ranges: OpenSlotsDay['ranges'] = [];
     let rangeStart: number | null = null;
 
     for (let hour = 0; hour < 24; hour++) {
@@ -158,18 +151,63 @@ export function computeOpenSlotsForWeek(input: {
       if (open) {
         if (rangeStart === null) rangeStart = hour;
       } else if (rangeStart !== null) {
-        ranges.push({ startHour: rangeStart, endHour: hour });
+        ranges.push({ startMinutes: rangeStart * 60, endMinutes: hour * 60 });
         rangeStart = null;
       }
     }
     if (rangeStart !== null) {
-      ranges.push({ startHour: rangeStart, endHour: 24 });
+      ranges.push({ startMinutes: rangeStart * 60, endMinutes: 24 * 60 });
     }
 
     days.push({ date, weekday, ranges });
   }
 
   return days;
+}
+
+function wallMinutesToUtc(date: string, minutes: number, timezone: string): number {
+  const { year, month, day } = parseDateOnly(date);
+  return wallClockToUtc(year, month, day, Math.floor(minutes / 60), minutes % 60, timezone).getTime();
+}
+
+function calendarWeekday(date: string): number {
+  const { year, month, day } = parseDateOnly(date);
+  return (new Date(Date.UTC(year, month - 1, day)).getUTCDay() + 6) % 7;
+}
+
+/** Same free time, regrouped into calendar days and wall-clock minutes of `targetTz`. */
+export function openSlotsInTimezone(
+  days: readonly OpenSlotsDay[],
+  sourceTz: string,
+  targetTz: string,
+): OpenSlotsDay[] {
+  if (sourceTz === targetTz) return [...days];
+
+  const byDate = new Map<string, OpenSlotsDay['ranges']>();
+  for (const day of days) {
+    for (const range of day.ranges) {
+      let t = wallMinutesToUtc(day.date, range.startMinutes, sourceTz);
+      const end = wallMinutesToUtc(day.date, range.endMinutes, sourceTz);
+      while (t < end) {
+        const date = dateKeyInTz(new Date(t), targetTz);
+        const nextMidnight = wallMinutesToUtc(addDaysToDateOnly(date, 1), 0, targetTz);
+        const segmentEnd = Math.min(end, nextMidnight);
+        const startMinutes = localStartMinutes(new Date(t), targetTz);
+        const endMinutes =
+          segmentEnd === nextMidnight ? 24 * 60 : localStartMinutes(new Date(segmentEnd), targetTz);
+        const ranges = byDate.get(date) ?? [];
+        const last = ranges.at(-1);
+        if (last && last.endMinutes === startMinutes) last.endMinutes = endMinutes;
+        else ranges.push({ startMinutes, endMinutes });
+        byDate.set(date, ranges);
+        t = segmentEnd;
+      }
+    }
+  }
+
+  return [...byDate.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, ranges]) => ({ date, weekday: calendarWeekday(date), ranges }));
 }
 
 /** Helper for tests: wall-clock occupancy in a timezone. */

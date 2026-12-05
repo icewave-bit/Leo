@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAtomValue } from 'jotai';
-import { tutorAtom } from '../atoms/auth';
+import { tutorAtom, tutorTimezoneAtom } from '../atoms/auth';
 import {
   activityLogCustomFromAtom,
   activityLogCustomToAtom,
@@ -38,7 +38,7 @@ export function ActivityLogPage() {
   const query = useAtomValue(activityLogQueryAtom);
   const store = useAppStore();
 
-  const tz = tutor?.timezone ?? 'UTC';
+  const tz = useAtomValue(tutorTimezoneAtom);
   const weekStartsOn = tutor?.weekStartsOn ?? 'monday';
   const periodLabel = periodRange(
     period,

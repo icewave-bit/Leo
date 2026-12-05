@@ -17,6 +17,7 @@ export interface BalanceMovementRow {
   charged_for_student_id: string | null;
   lesson_id: string | null;
   occurred_at: string;
+  received_on: string | null;
   kind: BalanceMovementKind;
   prepaid_delta: string;
   debt_delta: string;
@@ -32,6 +33,7 @@ export interface BalanceMovementDto {
   chargedForStudentId: string | null;
   lessonId: string | null;
   occurredAt: string;
+  receivedOn: string | null;
   kind: BalanceMovementKind;
   prepaidDelta: number;
   debtDelta: number;
@@ -48,6 +50,7 @@ function toMovement(row: BalanceMovementRow): BalanceMovementDto {
     chargedForStudentId: row.charged_for_student_id,
     lessonId: row.lesson_id,
     occurredAt: row.occurred_at,
+    receivedOn: row.received_on ? row.received_on.slice(0, 10) : null,
     kind: row.kind,
     prepaidDelta: Number(row.prepaid_delta),
     debtDelta: Number(row.debt_delta),
@@ -65,7 +68,12 @@ balanceMovementsRouter.use(requireAuth);
 balanceMovementsRouter.get('/', async (req, res, next) => {
   try {
     const q = validate(listQuerySchema, req.query);
-    const params: unknown[] = [req.tutorId, q.from, q.to];
+    const tutor = await query<{ timezone: string }>(
+      'SELECT timezone FROM tutors WHERE id = $1',
+      [req.tutorId],
+    );
+    const timezone = tutor.rows[0]?.timezone ?? 'UTC';
+    const params: unknown[] = [req.tutorId, q.from, q.to, timezone];
     let studentFilter = '';
     if (q.studentId) {
       const student = await query<{ billing_student_id: string | null }>(
@@ -80,12 +88,12 @@ balanceMovementsRouter.get('/', async (req, res, next) => {
       if (row.billing_student_id) {
         // Dependent: wallet is on payer; include family charges + legacy own-wallet rows.
         studentFilter = ` AND (
-          m.charged_for_student_id = $4
-          OR (m.student_id = $4 AND m.charged_for_student_id IS NULL)
+          m.charged_for_student_id = $5
+          OR (m.student_id = $5 AND m.charged_for_student_id IS NULL)
         )`;
       } else {
         // Payer / independent: all movements on this wallet (incl. charges for dependents).
-        studentFilter = ' AND m.student_id = $4';
+        studentFilter = ' AND m.student_id = $5';
       }
       params.push(q.studentId);
     } else {
@@ -95,20 +103,27 @@ balanceMovementsRouter.get('/', async (req, res, next) => {
       )`;
     }
 
+    const effectiveAt = `COALESCE(
+           (COALESCE(m.received_on, parent.received_on)::timestamp AT TIME ZONE $4),
+           m.occurred_at
+         )`;
     const result = await query<BalanceMovementRow>(
-      `SELECT m.id, m.student_id, m.charged_for_student_id, m.lesson_id, m.occurred_at, m.kind,
+      `SELECT m.id, m.student_id, m.charged_for_student_id, m.lesson_id, m.occurred_at,
+              m.received_on::text AS received_on, m.kind,
               m.prepaid_delta, m.debt_delta, m.prepaid_after, m.debt_after,
               m.balance_kind, m.parent_movement_id
        FROM balance_movements m
+       LEFT JOIN balance_movements parent
+         ON parent.id = m.parent_movement_id AND parent.tutor_id = m.tutor_id
        WHERE m.tutor_id = $1
-         AND m.occurred_at >= $2
-         AND m.occurred_at < $3
+         AND ${effectiveAt} >= $2
+         AND ${effectiveAt} < $3
          AND NOT EXISTS (
            SELECT 1 FROM tax_replenishment_meta t
            WHERE t.balance_movement_id = m.id AND t.manual_amount IS NOT NULL
          )
          ${studentFilter}
-       ORDER BY m.occurred_at DESC, m.created_at DESC`,
+       ORDER BY ${effectiveAt} DESC, m.created_at DESC`,
       params,
     );
 

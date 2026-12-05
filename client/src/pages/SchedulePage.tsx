@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
-import { useAtom, useAtomValue } from 'jotai';
+import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useLocation, useNavigate, useOutletContext } from 'react-router-dom';
-import { tutorAtom } from '../atoms/auth';
+import { tutorAtom, tutorTimezoneAtom } from '../atoms/auth';
 import {
   activeDayAtom,
+  dstNoticeAtom,
+  dstNoticeOpenAtom,
   lessonDraftAtom,
   lessonsAtom,
   personalEventDraftAtom,
@@ -15,6 +17,8 @@ import {
   weekStartAtom,
   scheduleSlotOverridesAtom,
 } from '../atoms/schedule';
+import { api } from '../api/client';
+import { DstNoticeDialog } from '../components/schedule/DstNoticeDialog';
 import { AddLessonDrawer } from '../components/AddLessonDrawer';
 import { AddPersonalEventDrawer } from '../components/AddPersonalEventDrawer';
 import { LessonDrawer } from '../components/LessonDrawer';
@@ -30,6 +34,7 @@ import { useRecurringPersonalActions } from '../hooks/useRecurringPersonalAction
 import { useScheduleSlotActions } from '../hooks/useScheduleSlotActions';
 import { fmtWeekLabel } from '../utils/format';
 import { isLessonPast } from '../utils/lessonBalance';
+import { weekRailStats } from '../utils/scheduleStats';
 import {
   clampGridDayToVisible,
   shiftWeek,
@@ -208,16 +213,11 @@ function Topbar({
 }
 
 function RightRail({ lessons }: { lessons: ViewLesson[] }) {
-  const tutor = useAtomValue(tutorAtom);
   const weekStart = useAtomValue(weekStartAtom);
-  const tz = tutor?.timezone ?? 'UTC';
+  const tz = useAtomValue(tutorTimezoneAtom);
   const today = todayDayIndex(weekStart, tz) ?? 0;
 
-  const todayCount = lessons.filter((l) => l.day === today && l.status !== 'cancelled').length;
-  const completedCount = lessons.filter((l) => l.status === 'completed').length;
-  const academicHours = lessons
-    .filter((l) => l.status !== 'cancelled')
-    .reduce((sum, l) => sum + l.academicUnits, 0);
+  const { todayCount, completedCount, academicHours } = weekRailStats(lessons, today);
 
   return (
     <aside className="rail">
@@ -274,7 +274,7 @@ export function SchedulePage() {
   const [slotToggling, setSlotToggling] = useState(false);
   const store = useAppStore();
 
-  const tz = tutor?.timezone ?? 'UTC';
+  const tz = useAtomValue(tutorTimezoneAtom);
   const weekLabel = fmtWeekLabel(weekStart);
   const selected = selectedId ? lessons.find((l) => l.id === selectedId) : null;
   const selectedPersonal = selectedPersonalId
@@ -306,12 +306,30 @@ export function SchedulePage() {
       ? hasEventInHour(slotSheet.day, slotSheet.start, lessons, personalEvents)
       : false;
 
+  const setDstNotice = useSetAtom(dstNoticeAtom);
+  const setDstNoticeOpen = useSetAtom(dstNoticeOpenAtom);
+
   useEffect(() => {
     const today = todayDayIndex(weekStart, tz);
     if (today != null) {
       setActiveDay(clampGridDayToVisible(today, weekStartsOn, hiddenWeekdays));
     }
   }, [weekStart, tz, weekStartsOn, hiddenWeekdays, setActiveDay]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api
+      .dstNotice()
+      .then((res) => {
+        if (cancelled || !res.notice) return;
+        setDstNotice(res.notice);
+        setDstNoticeOpen(true);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [setDstNotice, setDstNoticeOpen]);
 
   useEffect(() => {
     const clamped = clampGridDayToVisible(activeDay, weekStartsOn, hiddenWeekdays);
@@ -552,6 +570,7 @@ export function SchedulePage() {
           }
         />
       )}
+      <DstNoticeDialog />
     </div>
   );
 }

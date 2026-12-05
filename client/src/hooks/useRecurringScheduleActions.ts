@@ -1,7 +1,7 @@
 import { useSetAtom } from 'jotai';
 import type { AcademicUnits, LessonType, RecurrenceConfig } from '../api/types';
 import { api } from '../api/client';
-import { tutorAtom } from '../atoms/auth';
+import { tutorTimezoneAtom } from '../atoms/auth';
 import { recurringSchedulesAtom, weekStartAtom } from '../atoms/schedule';
 import { loadSchedule } from '../state/loadSchedule';
 import { minutesFromHours, resolveRecurrenceStartDate } from '../utils/recurrence';
@@ -24,9 +24,8 @@ export function useRecurringScheduleActions() {
     notes: string | null;
     recurrence: RecurrenceConfig;
   }) => {
-    const tutor = store.get(tutorAtom);
     const weekStart = store.get(weekStartAtom);
-    const timezone = tutor?.timezone ?? 'UTC';
+    const timezone = store.get(tutorTimezoneAtom);
     const startDate = resolveRecurrenceStartDate(
       weekStart,
       params.recurrence.weekdays,

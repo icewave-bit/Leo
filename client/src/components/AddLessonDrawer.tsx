@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import type { AcademicUnits, LessonType, RecurrenceConfig } from '../api/types';
-import { tutorAtom } from '../atoms/auth';
+import { tutorAtom, tutorTimezoneAtom } from '../atoms/auth';
 import { studentsAtom, weekStartAtom } from '../atoms/schedule';
 import { academicHourHint, durationMinFromUnits } from '../utils/academicHour';
 import { resolveRecurrenceStartDate } from '../utils/recurrence';
@@ -52,7 +52,7 @@ export function AddLessonDrawer({
   const students = useAtomValue(studentsAtom);
   const tutor = useAtomValue(tutorAtom);
   const weekStart = useAtomValue(weekStartAtom);
-  const tz = tutor?.timezone ?? 'UTC';
+  const tz = useAtomValue(tutorTimezoneAtom);
   const academicHourMin = tutor?.academicHourMin ?? 60;
   const weekStartsOn = tutor?.weekStartsOn ?? 'monday';
   const { full: daysFull, short: daysShort } = weekDayNames(weekStartsOn);

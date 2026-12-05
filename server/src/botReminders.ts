@@ -1,9 +1,23 @@
 import type { PoolClient } from 'pg';
 import { query } from './db.js';
+import {
+  buildTelegramDstCandidates,
+  listDstCandidatePairs,
+  type DueDstChange,
+} from './dstNotices.js';
+import { DST_NOTICE_LEAD_DAYS } from './dstTransitions.js';
 import { computeWalletChargeAmount } from './lessonBalance.js';
 import { toBotPersonalEvent, type LessonRow, type PersonalEventRow } from './mappers.js';
 import { topUpRecurringPersonalSchedules } from './personalRecurringSchedule.js';
 import { topUpRecurringSchedules } from './recurringSchedule.js';
+import {
+  addDaysToDateOnly,
+  dateKeyInTz,
+  localStartMinutes,
+  parseDateOnly,
+  resolveTimezone,
+  wallClockToUtc,
+} from './scheduleSlots.js';
 import type { AcademicUnits, BalanceKind, WeekStartsOn } from './types.js';
 
 export const STUDENT_REMINDER_LEAD_MINUTES = 30;
@@ -15,10 +29,13 @@ export type DueReminderKind =
   | 'created'
   | 'deleted'
   | 'vacation'
-  | 'vacation_cancelled';
+  | 'vacation_cancelled'
+  | 'dst';
 export type DueReminderRole = 'tutor' | 'student';
-export type SentReminderKind = 'lesson' | 'personal';
+export type SentReminderKind = 'lesson' | 'personal' | 'dst';
 export type OutboxKind = 'reschedule' | 'created' | 'deleted' | 'vacation' | 'vacation_cancelled';
+
+export type { DueDstChange };
 
 export type DueLesson = {
   id: string;
@@ -106,6 +123,7 @@ export type DueReminder = {
   deleted?: DueDeleted;
   vacation?: DueVacation;
   vacationCancelled?: DueVacationCancelled;
+  dst?: DueDstChange;
 };
 
 type ReschedulePayload = {
@@ -166,6 +184,7 @@ type OutboxRecipient = {
   startUtc: Date;
   recurringScheduleId: string | null;
   studentTelegramUserId: string | null;
+  studentTimezone: string;
   studentName: string;
   meetUrl: string | null;
   archived: boolean;
@@ -180,6 +199,7 @@ export type SentReminder = {
 type DueLessonRow = LessonRow & {
   telegram_user_id: string;
   timezone: string;
+  student_tz?: string;
   lead_minutes: number;
   silent: boolean;
   student_name: string;
@@ -245,7 +265,7 @@ function toStudentLessonReminder(row: DueLessonRow): DueReminder {
     kind: 'lesson',
     telegramUserId: parseTelegramUserId(row.telegram_user_id),
     role: 'student',
-    timezone: row.timezone,
+    timezone: resolveTimezone(row.student_tz, row.timezone),
     leadMinutes: row.lead_minutes,
     silent: row.silent,
     lesson: toDueLesson(row),
@@ -324,6 +344,7 @@ async function listDueStudentLessons(now: Date): Promise<DueReminder[]> {
   const result = await query<DueLessonRow>(
     `SELECT s.telegram_user_id::text AS telegram_user_id,
             t.timezone,
+            s.tz AS student_tz,
             $2::int AS lead_minutes,
             false AS silent,
             l.id, l.tutor_id, l.student_id, l.start_utc, l.duration_min, l.academic_units,
@@ -386,20 +407,51 @@ async function listDuePersonalEvents(now: Date): Promise<DueReminder[]> {
   return result.rows.map(toPersonalReminder);
 }
 
+async function listDueDstNotices(now: Date): Promise<DueReminder[]> {
+  const pairs = await listDstCandidatePairs(now);
+  const candidates = buildTelegramDstCandidates(pairs, now);
+  if (candidates.length === 0) return [];
+
+  const entityIds = candidates.map((c) => c.dst.id);
+  const telegramIds = candidates.map((c) => c.telegramUserId);
+  const sent = await query<{ telegram_user_id: string; entity_id: string }>(
+    `SELECT telegram_user_id::text, entity_id::text
+     FROM telegram_sent_reminders
+     WHERE kind = 'dst'
+       AND telegram_user_id = ANY($1::bigint[])
+       AND entity_id = ANY($2::uuid[])`,
+    [telegramIds, entityIds],
+  );
+  const sentKeys = new Set(sent.rows.map((r) => `${r.telegram_user_id}:${r.entity_id}`));
+
+  return candidates
+    .filter((c) => !sentKeys.has(`${c.telegramUserId}:${c.dst.id}`))
+    .map((c) => ({
+      kind: 'dst' as const,
+      telegramUserId: c.telegramUserId,
+      role: c.role,
+      timezone: c.timezone,
+      leadMinutes: DST_NOTICE_LEAD_DAYS * 24 * 60,
+      silent: c.silent,
+      dst: c.dst,
+    }));
+}
+
 export async function listDueReminders(now = new Date()): Promise<DueReminder[]> {
   await topUpForDueReminders();
-  const [tutorLessons, studentLessons, personal, outbox] = await Promise.all([
+  const [tutorLessons, studentLessons, personal, outbox, dst] = await Promise.all([
     listDueTutorLessons(now),
     listDueStudentLessons(now),
     listDuePersonalEvents(now),
     listDueOutbox(now),
+    listDueDstNotices(now),
   ]);
   const timed = [...tutorLessons, ...studentLessons, ...personal].sort((a, b) => {
     const aStart = a.lesson?.startUtc ?? a.event?.startUtc ?? '';
     const bStart = b.lesson?.startUtc ?? b.event?.startUtc ?? '';
     return aStart.localeCompare(bStart);
   });
-  return [...outbox, ...timed];
+  return [...outbox, ...dst, ...timed];
 }
 
 export async function markRemindersSent(items: SentReminder[]): Promise<void> {
@@ -459,16 +511,63 @@ function toMondayWeekdays(weekdays: number[], weekStartsOn: WeekStartsOn): numbe
 function mergeSeriesSlots(
   rows: Array<{ weekdays: number[]; start_minutes: number; week_starts_on: WeekStartsOn }>,
 ): RescheduleSeriesSlot[] {
+  return groupSeriesSlots(
+    rows.flatMap((row) =>
+      toMondayWeekdays(row.weekdays, row.week_starts_on).map((weekday) => ({
+        weekday,
+        startMinutes: row.start_minutes,
+      })),
+    ),
+  );
+}
+
+/**
+ * Series slots (Mon=0 weekdays + wall-clock minutes in `sourceTz`) as seen in `targetTz`.
+ * Converted in the week of `referenceUtc`, so a slot that crosses midnight moves to the neighbouring weekday.
+ */
+export function seriesSlotsInTimezone(
+  slots: readonly RescheduleSeriesSlot[],
+  sourceTz: string,
+  targetTz: string,
+  referenceUtc: Date,
+): RescheduleSeriesSlot[] {
+  if (sourceTz === targetTz) return [...slots];
+  const referenceKey = dateKeyInTz(referenceUtc, sourceTz);
+  const mondayKey = addDaysToDateOnly(referenceKey, -mondayWeekday(referenceKey));
+  return groupSeriesSlots(
+    slots.flatMap((slot) =>
+      slot.weekdays.map((weekday) => {
+        const { year, month, day } = parseDateOnly(addDaysToDateOnly(mondayKey, weekday));
+        const at = wallClockToUtc(
+          year,
+          month,
+          day,
+          Math.floor(slot.startMinutes / 60),
+          slot.startMinutes % 60,
+          sourceTz,
+        );
+        return {
+          weekday: mondayWeekday(dateKeyInTz(at, targetTz)),
+          startMinutes: localStartMinutes(at, targetTz),
+        };
+      }),
+    ),
+  );
+}
+
+function mondayWeekday(dateKey: string): number {
+  const { year, month, day } = parseDateOnly(dateKey);
+  return (new Date(Date.UTC(year, month - 1, day)).getUTCDay() + 6) % 7;
+}
+
+function groupSeriesSlots(
+  entries: ReadonlyArray<{ weekday: number; startMinutes: number }>,
+): RescheduleSeriesSlot[] {
   const byTime = new Map<number, Set<number>>();
-  for (const row of rows) {
-    let days = byTime.get(row.start_minutes);
-    if (!days) {
-      days = new Set();
-      byTime.set(row.start_minutes, days);
-    }
-    for (const day of toMondayWeekdays(row.weekdays, row.week_starts_on)) {
-      days.add(day);
-    }
+  for (const entry of entries) {
+    const days = byTime.get(entry.startMinutes) ?? new Set<number>();
+    days.add(entry.weekday);
+    byTime.set(entry.startMinutes, days);
   }
   return [...byTime.entries()]
     .map(([startMinutes, days]) => ({
@@ -518,6 +617,7 @@ async function loadOutboxContext(
             l.start_utc AS "startUtc",
             l.recurring_schedule_id::text AS "recurringScheduleId",
             s.telegram_user_id::text AS "studentTelegramUserId",
+            s.tz AS "studentTimezone",
             s.name AS "studentName",
             s.meet_url AS "meetUrl",
             (s.archived_at IS NOT NULL) AS archived
@@ -530,21 +630,23 @@ async function loadOutboxContext(
   return loaded.rows[0];
 }
 
-function outboxRecipients(
-  row: OutboxRecipient,
-): Array<{ telegramUserId: string; role: DueReminderRole; silent: boolean; leadMinutes: number }> {
-  const recipients: Array<{
-    telegramUserId: string;
-    role: DueReminderRole;
-    silent: boolean;
-    leadMinutes: number;
-  }> = [];
+type LessonNoticeRecipient = {
+  telegramUserId: string;
+  role: DueReminderRole;
+  silent: boolean;
+  leadMinutes: number;
+  timezone: string;
+};
+
+function outboxRecipients(row: OutboxRecipient): LessonNoticeRecipient[] {
+  const recipients: LessonNoticeRecipient[] = [];
   if (row.telegramUserId && row.notifyEnabled && row.notifyLessons) {
     recipients.push({
       telegramUserId: row.telegramUserId,
       role: 'tutor',
       silent: row.silent,
       leadMinutes: row.leadMinutes,
+      timezone: row.timezone,
     });
   }
   if (row.studentTelegramUserId && !row.archived) {
@@ -553,6 +655,7 @@ function outboxRecipients(
       role: 'student',
       silent: false,
       leadMinutes: STUDENT_REMINDER_LEAD_MINUTES,
+      timezone: resolveTimezone(row.studentTimezone, row.timezone),
     });
   }
   return recipients;
@@ -568,14 +671,13 @@ async function insertOutboxNotices(
   input: {
     kind: OutboxKind;
     lessonId: string;
-    payload: Record<string, unknown>;
+    payload: Record<string, unknown> & { series?: RescheduleSeriesSlot[] };
+    /** Zone the payload's series slots are expressed in. */
+    tutorTimezone: string;
+    /** A lesson of the series; anchors which week the slots are converted in. */
+    referenceUtc: Date;
     markLessonSent: (recipientLeadMinutes: number) => boolean;
-    recipients: Array<{
-      telegramUserId: string;
-      role: DueReminderRole;
-      silent: boolean;
-      leadMinutes: number;
-    }>;
+    recipients: LessonNoticeRecipient[];
   },
 ): Promise<void> {
   const seen = new Set<string>();
@@ -590,7 +692,21 @@ async function insertOutboxNotices(
         recipient.telegramUserId,
         recipient.role,
         input.lessonId,
-        JSON.stringify({ ...input.payload, silent: recipient.silent }),
+        JSON.stringify({
+          ...input.payload,
+          ...(input.payload.series
+            ? {
+                series: seriesSlotsInTimezone(
+                  input.payload.series,
+                  input.tutorTimezone,
+                  recipient.timezone,
+                  input.referenceUtc,
+                ),
+              }
+            : {}),
+          timezone: recipient.timezone,
+          silent: recipient.silent,
+        }),
       ],
     );
     if (input.markLessonSent(recipient.leadMinutes)) {
@@ -629,6 +745,8 @@ export async function enqueueLessonCreatedNotices(
     kind: 'created',
     lessonId: input.lessonId,
     payload,
+    tutorTimezone: row.timezone,
+    referenceUtc: row.startUtc,
     markLessonSent: (leadMinutes) => inLeadWindow(row.startUtc, now, leadMinutes),
     recipients: outboxRecipients(row),
   });
@@ -668,6 +786,8 @@ export async function enqueueLessonRescheduleNotices(
     kind: 'reschedule',
     lessonId: input.lessonId,
     payload,
+    tutorTimezone: row.timezone,
+    referenceUtc: input.toStartUtc,
     markLessonSent: () => isRescheduleJoinWindow(input.toStartUtc, now),
     recipients: outboxRecipients(row),
   });
@@ -720,6 +840,8 @@ export async function enqueueLessonDeletedNotices(
     kind: 'deleted',
     lessonId: input.lessonId,
     payload,
+    tutorTimezone: row.timezone,
+    referenceUtc: displayStart,
     markLessonSent: () => false,
     recipients: outboxRecipients(row),
   });
@@ -773,7 +895,8 @@ async function listDueOutbox(now: Date): Promise<DueReminder[]> {
         kind: 'created' as const,
         telegramUserId: parseTelegramUserId(row.telegram_user_id),
         role: row.role,
-        timezone: payload.timezone,
+        // Keep whatever zone was queued (incl. tutor zone on older rows); only replace junk.
+        timezone: resolveTimezone(payload.timezone, 'UTC'),
         leadMinutes: 0,
         silent: payload.silent,
         created: {
@@ -792,7 +915,7 @@ async function listDueOutbox(now: Date): Promise<DueReminder[]> {
         kind: 'deleted' as const,
         telegramUserId: parseTelegramUserId(row.telegram_user_id),
         role: row.role,
-        timezone: payload.timezone,
+        timezone: resolveTimezone(payload.timezone, 'UTC'),
         leadMinutes: 0,
         silent: payload.silent,
         deleted: {
@@ -811,7 +934,7 @@ async function listDueOutbox(now: Date): Promise<DueReminder[]> {
         kind: 'vacation' as const,
         telegramUserId: parseTelegramUserId(row.telegram_user_id),
         role: row.role,
-        timezone: payload.timezone,
+        timezone: resolveTimezone(payload.timezone, 'UTC'),
         leadMinutes: 0,
         silent: payload.silent,
         vacation: {
@@ -832,7 +955,7 @@ async function listDueOutbox(now: Date): Promise<DueReminder[]> {
         kind: 'vacation_cancelled' as const,
         telegramUserId: parseTelegramUserId(row.telegram_user_id),
         role: row.role,
-        timezone: payload.timezone,
+        timezone: resolveTimezone(payload.timezone, 'UTC'),
         leadMinutes: 0,
         silent: payload.silent,
         vacationCancelled: {
@@ -851,7 +974,7 @@ async function listDueOutbox(now: Date): Promise<DueReminder[]> {
       kind: 'reschedule' as const,
       telegramUserId: parseTelegramUserId(row.telegram_user_id),
       role: row.role,
-      timezone: payload.timezone,
+      timezone: resolveTimezone(payload.timezone, 'UTC'),
       leadMinutes: 0,
       silent: payload.silent,
       reschedule: {

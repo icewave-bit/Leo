@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
-import { tutorAtom } from '../../atoms/auth';
+import { tutorAtom, tutorTimezoneAtom } from '../../atoms/auth';
 import {
   lessonsAtom,
   personalEventGroupsAtom,
@@ -185,7 +185,7 @@ export function WeekGrid({
   const tutor = useAtomValue(tutorAtom);
   const nowTimePrefs = useAtomValue(nowTimeLinePrefsAtom);
   const studentMap = useStudentMap();
-  const tz = tutor?.timezone ?? 'UTC';
+  const tz = useAtomValue(tutorTimezoneAtom);
   const weekStartsOn = tutor?.weekStartsOn ?? 'monday';
   const groupMap = useMemo(
     () => new Map(personalGroups.map((g) => [g.id, g])),

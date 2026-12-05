@@ -4,15 +4,22 @@ import { deriveInitials, hashPassword, verifyPassword } from '../auth/password.j
 import { query } from '../db.js';
 import { AppError } from '../errors.js';
 import { toTutor, type TutorRow } from '../mappers.js';
+import { isAppTimezone } from '../timezones.js';
 import { validate } from '../validate.js';
 import { requireAuth } from '../middleware/requireAuth.js';
 import { generateTelegramLinkCode, TELEGRAM_LINK_CODE_TTL_MS } from '../telegramLink.js';
+
+const timezoneSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine(isAppTimezone, { message: 'Unknown timezone' });
 
 const registerSchema = z.object({
   email: z.string().email().transform((e) => e.toLowerCase()),
   password: z.string().min(8),
   name: z.string().min(1),
-  timezone: z.string().min(1).default('UTC'),
+  timezone: timezoneSchema.default('UTC'),
 });
 
 const loginSchema = z.object({
@@ -43,6 +50,7 @@ const telegramNotifyPatchSchema = z
 
 const patchMeSchema = z
   .object({
+    timezone: timezoneSchema.optional(),
     academicHourMin: z.number().int().min(15).max(180).optional(),
     weekStartsOn: z.enum(['monday', 'sunday']).optional(),
     defaultReplenishBalanceKind: z.enum(['money', 'lessons']).optional(),
@@ -211,6 +219,10 @@ authRouter.patch('/me', requireAuth, async (req, res, next) => {
     const values: unknown[] = [];
     let idx = 1;
 
+    if (body.timezone !== undefined) {
+      fields.push(`timezone = $${idx++}`);
+      values.push(body.timezone);
+    }
     if (body.academicHourMin !== undefined) {
       fields.push(`academic_hour_min = $${idx++}`);
       values.push(body.academicHourMin);

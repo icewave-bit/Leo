@@ -73,7 +73,7 @@ describe('auth', () => {
       .send({ email: 'not-email', password: 'short', name: '' })
       .expect(400);
     expect(res.body.error.code).toBe('VALIDATION');
-    expect(res.body.error.details).toBeDefined();
+    expect(res.body.error.message).toBe('Validation failed');
   });
 
   it('login success/failure', async () => {
@@ -224,5 +224,42 @@ describe('auth', () => {
 
     await agent.post('/api/auth/logout').expect(204);
     await agent.get('/api/auth/me').expect(401);
+  });
+
+  it('register stores a catalog timezone and rejects free text', async () => {
+    const email = `tz-${crypto.randomUUID()}@test.com`;
+    const ok = await request(app)
+      .post('/api/auth/register')
+      .send({
+        email,
+        password: 'password123',
+        name: 'Tz Tutor',
+        timezone: 'Asia/Tokyo',
+      })
+      .expect(201);
+    expect(ok.body.tutor.timezone).toBe('Asia/Tokyo');
+
+    const bad = await request(app)
+      .post('/api/auth/register')
+      .send({
+        email: `tz-bad-${crypto.randomUUID()}@test.com`,
+        password: 'password123',
+        name: 'Bad Tz',
+        timezone: 'MSK',
+      })
+      .expect(400);
+    expect(bad.body.error.code).toBe('VALIDATION');
+  });
+
+  it('patch me updates timezone only from the catalog', async () => {
+    const { agent } = await registerTutor(app, { timezone: 'UTC' });
+    const patched = await agent
+      .patch('/api/auth/me')
+      .send({ timezone: 'Europe/Moscow' })
+      .expect(200);
+    expect(patched.body.tutor.timezone).toBe('Europe/Moscow');
+
+    const bad = await agent.patch('/api/auth/me').send({ timezone: '+3' }).expect(400);
+    expect(bad.body.error.code).toBe('VALIDATION');
   });
 });

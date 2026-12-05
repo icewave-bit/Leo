@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAtomValue } from 'jotai';
 import type { PersonalEventGroup, RecurrenceConfig } from '../api/types';
-import { tutorAtom } from '../atoms/auth';
+import { tutorAtom, tutorTimezoneAtom } from '../atoms/auth';
 import { personalEventGroupsAtom, weekStartAtom } from '../atoms/schedule';
 import { resolveRecurrenceStartDate } from '../utils/recurrence';
 import { visibleGridDays, weekDates, weekDayNames, type PersonalEventDraft } from '../utils/schedule';
@@ -56,7 +56,7 @@ export function AddPersonalEventDrawer({
   const groups = useAtomValue(personalEventGroupsAtom);
   const tutor = useAtomValue(tutorAtom);
   const weekStart = useAtomValue(weekStartAtom);
-  const tz = tutor?.timezone ?? 'UTC';
+  const tz = useAtomValue(tutorTimezoneAtom);
   const weekStartsOn = tutor?.weekStartsOn ?? 'monday';
   const { full: daysFull, short: daysShort } = weekDayNames(weekStartsOn);
   const dates = weekDates(weekStart, tz);

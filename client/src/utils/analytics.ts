@@ -284,7 +284,7 @@ export function computeReplenishmentIncomeTimeline(
     const lessons = replenishLessonsDelta(m, st);
     if (lessons == null || lessons <= 0) continue;
 
-    const dayKey = dateKeyInTimezone(m.occurredAt, timezone);
+    const dayKey = m.receivedOn?.slice(0, 10) || dateKeyInTimezone(m.occurredAt, timezone);
     const key = bucketByWeek ? weekStartKey(dayKey) : dayKey;
     map.set(key, (map.get(key) ?? 0) + lessons);
   }

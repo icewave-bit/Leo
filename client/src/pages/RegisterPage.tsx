@@ -3,8 +3,10 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useSetAtom } from 'jotai';
 import { api } from '../api/client';
 import { tutorAtom } from '../atoms/auth';
+import { TimezoneSelect } from '../components/TimezoneSelect';
 import { useAppStore } from '../hooks/useAppStore';
 import { loadSchedule } from '../state/loadSchedule';
+import { coerceAppTimezone } from '../utils/timezones';
 
 export function RegisterPage() {
   const navigate = useNavigate();
@@ -13,6 +15,9 @@ export function RegisterPage() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [timezone, setTimezone] = useState(() =>
+    coerceAppTimezone(Intl.DateTimeFormat().resolvedOptions().timeZone),
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -25,7 +30,7 @@ export function RegisterPage() {
         email: email.trim().toLowerCase(),
         password,
         name: name.trim(),
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        timezone: coerceAppTimezone(timezone),
       });
       setTutor(tutor);
       await loadSchedule(store.get, store.set);
@@ -72,6 +77,10 @@ export function RegisterPage() {
                 minLength={8}
                 required
               />
+            </label>
+            <label className="field">
+              <span className="field__label">Часовой пояс</span>
+              <TimezoneSelect value={timezone} onChange={setTimezone} allowLegacyValue={false} />
             </label>
             <button
               type="submit"

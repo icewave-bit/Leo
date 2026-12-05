@@ -14,7 +14,7 @@ function botToken(): string {
 async function createStudentWithTelegram(
   agent: request.Agent,
   username: string,
-  overrides?: Partial<{ name: string; prepaid: number; meetUrl: string }>,
+  overrides?: Partial<{ name: string; prepaid: number; meetUrl: string; tz: string }>,
 ) {
   const res = await agent
     .post('/api/students')
@@ -26,9 +26,16 @@ async function createStudentWithTelegram(
       debt: 0,
       telegramUsername: username,
       meetUrl: overrides?.meetUrl,
+      ...(overrides?.tz ? { tz: overrides.tz } : {}),
     })
     .expect(201);
-  return res.body as { id: string; telegramUsername: string; telegramLinked: boolean; meetUrl: string | null };
+  return res.body as {
+    id: string;
+    telegramUsername: string;
+    telegramLinked: boolean;
+    meetUrl: string | null;
+    tz: string;
+  };
 }
 
 describe('student telegram bot api', () => {
@@ -181,6 +188,84 @@ describe('student telegram bot api', () => {
       .expect(200);
     expect(Array.isArray(slots.body.days)).toBe(true);
     expect(slots.body.timezone).toBe('UTC');
+  });
+
+  it('student me/today/week/open-slots use the student zone, not the tutor zone', async () => {
+    const { agent } = await registerTutor(app, { timezone: 'Europe/Moscow' });
+    const student = await createStudentWithTelegram(agent, 'tokyo_stu', {
+      tz: 'Asia/Tokyo',
+    });
+
+    await request(app)
+      .post('/api/bot/student/register')
+      .set('Authorization', `Bearer ${botToken()}`)
+      .send({ telegramUserId: '8201', telegramUsername: 'tokyo_stu' })
+      .expect(200);
+
+    const me = await request(app)
+      .get('/api/bot/student/me')
+      .set('Authorization', `Bearer ${botToken()}`)
+      .set('X-Telegram-User-Id', '8201')
+      .expect(200);
+    expect(me.body.student.timezone).toBe('Asia/Tokyo');
+    expect(student.tz).toBe('Asia/Tokyo');
+
+    const today = await request(app)
+      .get('/api/bot/student/today')
+      .set('Authorization', `Bearer ${botToken()}`)
+      .set('X-Telegram-User-Id', '8201')
+      .expect(200);
+    expect(today.body.timezone).toBe('Asia/Tokyo');
+
+    const week = await request(app)
+      .get('/api/bot/student/week')
+      .set('Authorization', `Bearer ${botToken()}`)
+      .set('X-Telegram-User-Id', '8201')
+      .expect(200);
+    expect(week.body.timezone).toBe('Asia/Tokyo');
+
+    const slots = await request(app)
+      .get('/api/bot/student/open-slots')
+      .set('Authorization', `Bearer ${botToken()}`)
+      .set('X-Telegram-User-Id', '8201')
+      .expect(200);
+    expect(slots.body.timezone).toBe('Asia/Tokyo');
+    for (const day of slots.body.days as Array<{
+      ranges: Array<{ startMinutes: number; endMinutes: number }>;
+    }>) {
+      for (const range of day.ranges) {
+        expect(range).toEqual(
+          expect.objectContaining({
+            startMinutes: expect.any(Number),
+            endMinutes: expect.any(Number),
+          }),
+        );
+        expect(range).not.toHaveProperty('startHour');
+      }
+    }
+  });
+
+  it('falls back to the tutor zone when a stored student tz is junk (legacy rows)', async () => {
+    const { agent, tutorId } = await registerTutor(app, { timezone: 'Europe/Moscow' });
+    const student = await createStudentWithTelegram(agent, 'junk_tz_stu');
+
+    await query(`UPDATE students SET tz = 'MSK' WHERE id = $1 AND tutor_id = $2`, [
+      student.id,
+      tutorId,
+    ]);
+
+    await request(app)
+      .post('/api/bot/student/register')
+      .set('Authorization', `Bearer ${botToken()}`)
+      .send({ telegramUserId: '8202', telegramUsername: 'junk_tz_stu' })
+      .expect(200);
+
+    const me = await request(app)
+      .get('/api/bot/student/me')
+      .set('Authorization', `Bearer ${botToken()}`)
+      .set('X-Telegram-User-Id', '8202')
+      .expect(200);
+    expect(me.body.student.timezone).toBe('Europe/Moscow');
   });
 
   it('student today includes meetUrl on lessons', async () => {

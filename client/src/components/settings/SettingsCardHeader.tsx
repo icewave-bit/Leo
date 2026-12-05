@@ -6,6 +6,7 @@ export const SETTINGS_CARD_ICONS = {
   log: 'clipboard-list',
   replenish: 'clipboard',
   week: 'calendar',
+  timezone: 'watch',
   workdays: 'grid-3',
   academic: 'watch',
   taxes: 'document-report',
