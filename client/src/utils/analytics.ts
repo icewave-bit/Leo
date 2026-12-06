@@ -322,6 +322,5 @@ export function portfolioSummary(students: ViewStudent[], studentId: string | nu
   const list = studentId ? students.filter((s) => s.id === studentId) : students;
   const withDebt = list.filter((s) => s.debt > 0).length;
   const withPrepaid = list.filter((s) => s.prepaid > 0).length;
-  const lessonBalance = list.filter((s) => s.balanceKind === 'lessons').length;
-  return { withDebt, withPrepaid, lessonBalance, total: list.length };
+  return { withDebt, withPrepaid, total: list.length };
 }

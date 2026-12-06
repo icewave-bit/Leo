@@ -2,8 +2,13 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { attachActivityEffects, attachCascadeEffects, recordActivity } from '../activityLog.js';
 import { getPool, query } from '../db.js';
-import { recordStudentBalancePatch } from '../balanceMovements.js';
-import { settleLessonsFromBalanceTopUp, settleFamilyDebtsFromPrepaid } from '../lessonBalance.js';
+import { recordStudentBalancePatch, rewriteMovementToWalletChange } from '../balanceMovements.js';
+import {
+  reconcileLessonsAfterBalanceCorrection,
+  settleLessonsFromBalanceTopUp,
+  settleFamilyDebtsFromPrepaid,
+  type CorrectionLessonEffect,
+} from '../lessonBalance.js';
 import { AppError } from '../errors.js';
 import { deriveInitials } from '../auth/password.js';
 import { toStudent, type StudentRow } from '../mappers.js';
@@ -49,7 +54,7 @@ const studentFieldsSchema = {
   note: z.string().nullable(),
   isGroup: z.boolean(),
   members: z.array(z.string()),
-  balanceKind: z.enum(['money', 'lessons']),
+  balanceKind: z.literal('money'),
   prepaid: z.number().min(0),
   debt: z.number().min(0),
   telegramUsername: telegramUsernameSchema,
@@ -215,7 +220,6 @@ studentsRouter.post('/', async (req, res, next) => {
 
     if (billingStudentId) {
       const payerRow = await validateBillingPayer(client, req.tutorId!, billingStudentId);
-      balanceKind = payerRow.balance_kind;
       currency = payerRow.currency;
       prepaid = 0;
       debt = 0;
@@ -525,6 +529,8 @@ studentsRouter.patch('/:id', async (req, res, next) => {
     }
 
     const settledLessons: Awaited<ReturnType<typeof settleFamilyDebtsFromPrepaid>> = [];
+    let correctionEffects: CorrectionLessonEffect[] = [];
+    let requestedNet: number | null = null;
     if (isNewBillingLink && dependentHadWallet) {
       settledLessons.push(
         ...(await settleFamilyDebtsFromPrepaid(client, body.billingStudentId!)),
@@ -573,6 +579,26 @@ studentsRouter.patch('/:id', async (req, res, next) => {
             replenishId,
           )),
         );
+      } else if (!balanceKindChanged && body.debt !== undefined) {
+        requestedNet = Number(row.prepaid) - Number(row.debt);
+        const reconciled = await reconcileLessonsAfterBalanceCorrection(
+          client,
+          row.id,
+          Number(beforeRow.prepaid),
+          Number(row.prepaid),
+          replenishId,
+        );
+        settledLessons.push(...reconciled.settled);
+        correctionEffects = reconciled.effects;
+        if (replenishId) {
+          await rewriteMovementToWalletChange(
+            client,
+            replenishId,
+            row.id,
+            Number(beforeRow.prepaid),
+            Number(beforeRow.debt),
+          );
+        }
       }
     }
 
@@ -627,8 +653,47 @@ studentsRouter.patch('/:id', async (req, res, next) => {
       'Урок отмечен оплаченным',
       settledLessons,
     );
-    const openDebts = await loadOpenLessonDebts(req.tutorId!, [row.id]);
-    res.json(await toStudentWithVacation(req.tutorId!, row, openDebts.get(row.id) ?? 0));
+    const fresh = await query<StudentRow>(
+      `SELECT ${STUDENT_COLUMNS} FROM students WHERE id = $1 AND tutor_id = $2`,
+      [row.id, req.tutorId],
+    );
+    const responseRow = fresh.rows[0] ?? row;
+    const openDebts = await loadOpenLessonDebts(req.tutorId!, [responseRow.id]);
+    const studentDto = await toStudentWithVacation(
+      req.tutorId!,
+      responseRow,
+      openDebts.get(responseRow.id) ?? 0,
+    );
+    const resultNet = Number(responseRow.prepaid) - Number(responseRow.debt);
+    const explain =
+      requestedNet != null &&
+      (correctionEffects.length > 0 || Math.abs(requestedNet - resultNet) > 0.009);
+    if (!explain || requestedNet == null) {
+      res.json(studentDto);
+      return;
+    }
+    const nameIds = [...new Set(correctionEffects.map((effect) => effect.studentId))];
+    const names =
+      nameIds.length === 0
+        ? []
+        : (
+            await query<{ id: string; name: string }>(
+              `SELECT id, name FROM students WHERE id = ANY($1::uuid[])`,
+              [nameIds],
+            )
+          ).rows;
+    const nameById = new Map(names.map((name) => [name.id, name.name]));
+    res.json({
+      ...studentDto,
+      correction: {
+        requestedNet,
+        resultNet,
+        lessons: correctionEffects.map((effect) => ({
+          ...effect,
+          studentName: nameById.get(effect.studentId) ?? '',
+        })),
+      },
+    });
   } catch (err) {
     await client.query('ROLLBACK');
     next(err);

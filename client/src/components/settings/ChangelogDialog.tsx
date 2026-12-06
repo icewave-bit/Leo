@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef } from 'react';
 import { CHANGELOG } from '../../data/changelog';
 import { APP_VERSION, formatDeployDate } from '../../constants/appVersion';
+import { DrawerSpoiler } from '../DrawerSpoiler';
 
 export function ChangelogDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const titleId = useId();
@@ -42,36 +43,38 @@ export function ChangelogDialog({ open, onClose }: { open: boolean; onClose: () 
           </button>
         </header>
         <div className="changelog__body">
-          {CHANGELOG.map((release) => (
-            <section
-              key={release.version}
-              className={
-                'changelog__release' + (release.version === APP_VERSION ? ' changelog__release--current' : '')
-              }
-            >
-              <div className="changelog__release-head">
-                <h3 className="changelog__version">v{release.version}</h3>
-                <time className="changelog__date" dateTime={release.date}>
-                  {formatDeployDate(release.date)}
-                </time>
-                {release.version === APP_VERSION ? (
-                  <span className="changelog__badge">Текущая</span>
-                ) : null}
-              </div>
-              <div className="changelog__sections">
-                {release.sections.map((section) => (
-                  <div key={section.title} className="changelog__section">
-                    <h4 className="changelog__section-title">{section.title}</h4>
-                    <ul className="changelog__list">
-                      {section.items.map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
-              </div>
-            </section>
-          ))}
+          {CHANGELOG.map((release) => {
+            const current = release.version === APP_VERSION;
+            return (
+              <DrawerSpoiler
+                key={release.version}
+                title={`v${release.version}`}
+                className={'changelog__spoiler' + (current ? ' changelog__spoiler--current' : '')}
+                scrollOnOpen
+                meta={
+                  <>
+                    <time className="changelog__date" dateTime={release.date}>
+                      {formatDeployDate(release.date)}
+                    </time>
+                    {current ? <span className="changelog__badge">Текущая</span> : null}
+                  </>
+                }
+              >
+                <div className="changelog__sections">
+                  {release.sections.map((section) => (
+                    <div key={section.title} className="changelog__section">
+                      <h4 className="changelog__section-title">{section.title}</h4>
+                      <ul className="changelog__list">
+                        {section.items.map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              </DrawerSpoiler>
+            );
+          })}
         </div>
       </div>
     </div>

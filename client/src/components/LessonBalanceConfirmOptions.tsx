@@ -1,10 +1,7 @@
-import type { BalanceKind } from '../api/types';
 import type { AcademicUnits } from '../api/types';
 import { formatWalletChargeSummary } from '../utils/lessonBalance';
 
 export interface LessonBalanceConfirmOptionsProps {
-  walletBalanceKind: BalanceKind;
-  walletRate: number | null;
   lessonRate: number | null;
   academicUnits: AcademicUnits;
   currency: string;
@@ -14,8 +11,6 @@ export interface LessonBalanceConfirmOptionsProps {
 }
 
 export function LessonBalanceConfirmOptions({
-  walletBalanceKind,
-  walletRate,
   lessonRate,
   academicUnits,
   currency,
@@ -23,13 +18,7 @@ export function LessonBalanceConfirmOptions({
   restoreBalance,
   onRestoreBalanceChange,
 }: LessonBalanceConfirmOptionsProps) {
-  const chargeLabel = formatWalletChargeSummary(
-    walletBalanceKind,
-    walletRate,
-    lessonRate,
-    academicUnits,
-    currency,
-  );
+  const chargeLabel = formatWalletChargeSummary(lessonRate, academicUnits, currency);
 
   return (
     <div className="confirm__balance">

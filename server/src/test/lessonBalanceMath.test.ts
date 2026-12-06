@@ -51,27 +51,15 @@ describe('isLessonEnded', () => {
 });
 
 describe('computeWalletChargeAmount', () => {
-  it('converts a lessons wallet using both rates', () => {
-    expect(computeWalletChargeAmount('lessons', 100, 50, 1)).toBe(0.5);
-    expect(computeWalletChargeAmount('lessons', 1000, 1500, 2)).toBe(3);
+  it('charges money as lesson rate times academic hours', () => {
+    expect(computeWalletChargeAmount(40, 1)).toBe(40);
+    expect(computeWalletChargeAmount(40, 2)).toBe(80);
   });
 
-  it('falls back to academic units when the lessons wallet rate is not usable', () => {
-    expect(computeWalletChargeAmount('lessons', null, 50, 1)).toBe(1);
-    expect(computeWalletChargeAmount('lessons', 0, 50, 2)).toBe(2);
-    expect(computeWalletChargeAmount('lessons', -10, 50, 2)).toBe(2);
-    expect(computeWalletChargeAmount('lessons', 100, null, 2)).toBe(2);
-  });
-
-  it('charges money as lesson rate times units', () => {
-    expect(computeWalletChargeAmount('money', 100, 40, 1)).toBe(40);
-    expect(computeWalletChargeAmount('money', null, 40, 2)).toBe(80);
-    expect(computeWalletChargeAmount('money', 100, 0, 2)).toBe(0);
-  });
-
-  it('returns null for money when the lesson rate is missing', () => {
-    expect(computeWalletChargeAmount('money', 100, null, 1)).toBeNull();
-    expect(computeWalletChargeAmount('money', null, null, 2)).toBeNull();
+  it('returns null when the rate is missing or not positive', () => {
+    expect(computeWalletChargeAmount(null, 1)).toBeNull();
+    expect(computeWalletChargeAmount(0, 2)).toBeNull();
+    expect(computeWalletChargeAmount(-10, 2)).toBeNull();
   });
 });
 

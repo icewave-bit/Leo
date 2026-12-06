@@ -96,7 +96,19 @@ export function balanceDeltaAsLessons(
   return convertBalanceField(amount, 'money', 'lessons', rate);
 }
 
-/** Convert signed net when switching balance kind (uses rate). */
+/** Lessons typed in the UI, stored as money at the student's rate. */
+export function lessonsInputToMoney(lessons: number, rate: number | null): number | null {
+  if (rate == null || rate <= 0) return null;
+  return roundMoney(lessons * rate);
+}
+
+/** Money on the wallet, shown as lessons at the student's rate. */
+export function moneyToLessonsInput(money: number, rate: number | null): number | null {
+  if (rate == null || rate <= 0) return null;
+  return money / rate;
+}
+
+/** Convert signed net when switching the input unit (uses rate). The stored wallet stays money. */
 export function convertBalanceNet(
   net: number,
   from: BalanceKind,

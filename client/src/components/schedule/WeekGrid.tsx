@@ -379,8 +379,6 @@ export function WeekGrid({
         ) : null}
         {needsBalanceConfirm && pending && pendingStudent && pendingWallet ? (
           <LessonBalanceConfirmOptions
-            walletBalanceKind={pendingWallet.balanceKind}
-            walletRate={pendingWallet.rate}
             lessonRate={pendingStudent.rate}
             academicUnits={pending.lesson.academicUnits}
             currency={pendingWallet.currency}

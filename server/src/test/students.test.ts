@@ -62,45 +62,13 @@ describe('students', () => {
     expect(res.body.error.code).toBe('VALIDATION');
   });
 
-  it('create with lessons balance kind', async () => {
+  it('rejects a lessons balance kind', async () => {
     const { agent } = await registerTutor(app);
-    const created = await agent
+    const res = await agent
       .post('/api/students')
       .send({ name: 'Pack', balanceKind: 'lessons', prepaid: 5, debt: 1 })
-      .expect(201);
-
-    expect(created.body).toMatchObject({
-      balanceKind: 'lessons',
-      prepaid: 5,
-      debt: 1,
-    });
-  });
-
-  it('does not rewrite lessons balance when only rate changes', async () => {
-    const { agent } = await registerTutor(app);
-    const created = await agent
-      .post('/api/students')
-      .send({
-        name: 'Nastya',
-        balanceKind: 'lessons',
-        prepaid: 44.3,
-        debt: 0,
-        rate: 20,
-        currency: 'USD',
-      })
-      .expect(201);
-
-    const updated = await agent
-      .patch(`/api/students/${created.body.id}`)
-      .send({ rate: 5 })
-      .expect(200);
-
-    expect(updated.body).toMatchObject({
-      rate: 5,
-      prepaid: 44.3,
-      debt: 0,
-      balanceKind: 'lessons',
-    });
+      .expect(400);
+    expect(res.body.error.code).toBe('VALIDATION');
   });
 
   it('does not change stored money when only rate changes', async () => {

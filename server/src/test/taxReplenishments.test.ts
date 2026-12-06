@@ -110,15 +110,10 @@ describe('replenishDeltaAsMoney', () => {
     expect(replenishDeltaAsMoney(0.001, 'money', 100)).toBe(0);
   });
 
-  it('converts lessons by the student rate and rounds to cents', () => {
-    expect(replenishDeltaAsMoney(3, 'lessons', 25.555)).toBe(76.66);
-    expect(replenishDeltaAsMoney(2.5, 'lessons', 3)).toBe(7.5);
-  });
-
-  it('returns null when a lesson rate is missing, zero, or negative', () => {
-    expect(replenishDeltaAsMoney(4, 'lessons', null)).toBeNull();
-    expect(replenishDeltaAsMoney(4, 'lessons', 0)).toBeNull();
-    expect(replenishDeltaAsMoney(4, 'lessons', -10)).toBeNull();
+  it('does not multiply the amount by the rate', () => {
+    expect(replenishDeltaAsMoney(3, 'money', 25.555)).toBe(3);
+    expect(replenishDeltaAsMoney(2.5, 'money', 3)).toBe(2.5);
+    expect(replenishDeltaAsMoney(4, 'money', null)).toBe(4);
   });
 });
 
@@ -126,12 +121,12 @@ describe('lessonPaidDeltaAsMoney', () => {
   it('treats a negative debt delta as money received', () => {
     expect(lessonPaidDeltaAsMoney(-40, 'money', null)).toBe(40);
     expect(lessonPaidDeltaAsMoney(-1.239, 'money', 99)).toBe(1.24);
-    expect(lessonPaidDeltaAsMoney(-3, 'lessons', 10.126)).toBe(30.38);
+    expect(lessonPaidDeltaAsMoney(-3, 'money', 10.126)).toBe(3);
   });
 
-  it('returns null when lessons have no usable rate', () => {
-    expect(lessonPaidDeltaAsMoney(-2, 'lessons', null)).toBeNull();
-    expect(lessonPaidDeltaAsMoney(-2, 'lessons', 0)).toBeNull();
+  it('treats the settled amount as money even when a rate is missing', () => {
+    expect(lessonPaidDeltaAsMoney(-2, 'money', null)).toBe(2);
+    expect(lessonPaidDeltaAsMoney(-2, 'money', 0)).toBe(2);
   });
 
   it('returns null when debt does not decrease', () => {
@@ -162,12 +157,12 @@ describe('replenishTaxJournalNote', () => {
     });
   });
 
-  it('converts an included lesson top-up into money', () => {
+  it('keeps a top-up in money and does not multiply it by the rate', () => {
     expect(
       replenishTaxJournalNote({
         excludeFromTaxes: false,
-        prepaidDelta: 3,
-        balanceKind: 'lessons',
+        prepaidDelta: 76.66,
+        balanceKind: 'money',
         rate: 25.555,
         currency: 'BYN',
       }),
@@ -201,19 +196,19 @@ describe('replenishTaxJournalNote', () => {
     });
   });
 
-  it('describes an excluded lesson top-up in lessons when there is no rate', () => {
+  it('describes an excluded top-up in money', () => {
     expect(
       replenishTaxJournalNote({
         excludeFromTaxes: true,
         prepaidDelta: 4,
-        balanceKind: 'lessons',
+        balanceKind: 'money',
         rate: null,
         currency: 'BYN',
       }),
     ).toEqual({
       included: false,
       failure: null,
-      summary: 'Пополнение не учитывается в налогах · 4 ур.',
+      summary: 'Пополнение не учитывается в налогах · 4 BYN',
       amount: 4,
       currency: 'BYN',
       receivedOn: null,

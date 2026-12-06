@@ -157,6 +157,33 @@ describe('auth', () => {
     await agent.patch('/api/auth/me').send({ personalEventOutline: 'invalid' }).expect(400);
   });
 
+  it('patch me updates week counter personal groups', async () => {
+    const { agent, tutorId } = await registerTutor(app);
+    const me = await agent.get('/api/auth/me').expect(200);
+    expect(me.body.tutor.weekCounterPersonalGroupIds).toEqual([]);
+
+    const { ensureDefaultPersonalEventGroups } = await import('../personalEventGroups.js');
+    const groups = await ensureDefaultPersonalEventGroups(tutorId);
+    const workGroup = groups.find((g) => g.name === 'Работа')!;
+
+    const patched = await agent
+      .patch('/api/auth/me')
+      .send({ weekCounterPersonalGroupIds: [workGroup.id, workGroup.id] })
+      .expect(200);
+    expect(patched.body.tutor.weekCounterPersonalGroupIds).toEqual([workGroup.id]);
+
+    const cleared = await agent
+      .patch('/api/auth/me')
+      .send({ weekCounterPersonalGroupIds: [] })
+      .expect(200);
+    expect(cleared.body.tutor.weekCounterPersonalGroupIds).toEqual([]);
+
+    await agent
+      .patch('/api/auth/me')
+      .send({ weekCounterPersonalGroupIds: [crypto.randomUUID()] })
+      .expect(400);
+  });
+
   it('patch me updates weekStartsOn', async () => {
     const { agent } = await registerTutor(app);
     const me = await agent.get('/api/auth/me').expect(200);

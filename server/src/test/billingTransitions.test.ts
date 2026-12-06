@@ -65,9 +65,9 @@ describe('billing transitions', () => {
       .post('/api/students')
       .send({
         name: 'Sancho',
-        balanceKind: 'lessons',
+        balanceKind: 'money',
         prepaid: 0,
-        debt: 3,
+        debt: 36,
         rate: 12,
         currency: 'USD',
         billingStudentId: payer.body.id,
@@ -175,9 +175,9 @@ describe('billing transitions', () => {
       .post('/api/students')
       .send({
         name: 'Child',
-        balanceKind: 'lessons',
+        balanceKind: 'money',
         prepaid: 0,
-        debt: 2,
+        debt: 20,
         rate: 10,
         currency: 'EUR',
       })

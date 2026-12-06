@@ -54,7 +54,7 @@ describe('balance movements', () => {
     expect(list.body.some((m: { kind: string }) => m.kind === 'replenish')).toBe(true);
   });
 
-  it('does not record movements when switching balance kind with converted amounts', async () => {
+  it('rejects storing a lessons balance', async () => {
     const { agent } = await registerTutor(app);
 
     const studentRes = await agent
@@ -62,8 +62,8 @@ describe('balance movements', () => {
       .send({
         name: 'Kind Switch',
         hue: 210,
-        balanceKind: 'lessons',
-        prepaid: 5,
+        balanceKind: 'money',
+        prepaid: 0,
         debt: 0,
         rate: 100,
         currency: 'EUR',
@@ -75,13 +75,8 @@ describe('balance movements', () => {
 
     await agent
       .patch(`/api/students/${studentId}`)
-      .send({ balanceKind: 'money', prepaid: 500, debt: 0 })
-      .expect(200);
-
-    await agent
-      .patch(`/api/students/${studentId}`)
       .send({ balanceKind: 'lessons', prepaid: 5, debt: 0 })
-      .expect(200);
+      .expect(400);
 
     const from = new Date(0).toISOString();
     const to = new Date(Date.now() + 86_400_000).toISOString();
@@ -162,7 +157,7 @@ describe('balance movements', () => {
     const { agent } = await registerTutor(app);
     const payer = await agent
       .post('/api/students')
-      .send({ name: 'Payer', balanceKind: 'lessons', prepaid: 5, debt: 0, rate: 20, currency: 'EUR' })
+      .send({ name: 'Payer', balanceKind: 'money', prepaid: 100, debt: 0, rate: 20, currency: 'EUR' })
       .expect(201);
     const child = await agent
       .post('/api/students')

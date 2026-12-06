@@ -1,11 +1,15 @@
 import { useSetAtom } from 'jotai';
-import type { BalanceKind, CreateStudentBody, UpdateStudentBody } from '../api/types';
+import type {
+  BalanceCorrectionReport,
+  CreateStudentBody,
+  UpdateStudentBody,
+} from '../api/types';
 import { api } from '../api/client';
 import { archivedStudentsAtom } from '../atoms/archivedStudents';
 import { studentLessonsBumpAtom, studentsAtom } from '../atoms/schedule';
 import { reloadStudents } from '../state/reloadStudents';
 import { studentToView } from '../utils/schedule';
-import { partsFromBalanceNet } from '../utils/balanceConvert';
+import { partsFromBalanceNet, roundMoney } from '../utils/balanceConvert';
 import { useAppStore } from './useAppStore';
 
 export function useStudentActions() {
@@ -25,7 +29,7 @@ export function useStudentActions() {
     return student.id;
   };
 
-  const updateStudent = async (id: string, body: UpdateStudentBody): Promise<void> => {
+  const updateStudent = async (id: string, body: UpdateStudentBody) => {
     const student = await api.updateStudent(id, body);
     const prev = store.get(studentsAtom).find((s) => s.id === id);
     const billingChanged =
@@ -35,37 +39,35 @@ export function useStudentActions() {
       body.prepaid !== undefined || body.debt !== undefined || billingChanged;
     if (affectsFamilyBalance) {
       await reloadStudents(store.get, store.set);
-      return;
+      return student;
     }
     const view = studentToView(student);
     setStudents((prev) => prev.map((s) => (s.id === id ? view : s)));
+    return student;
   };
 
   const replenishBalance = async (
     id: string,
-    amount: number,
-    unit: BalanceKind,
+    moneyAmount: number,
     receivedOn?: string,
   ): Promise<void> => {
     const current = store.get(studentsAtom).find((s) => s.id === id);
     if (!current) throw new Error('Ученик не найден');
-    if (current.balanceKind !== unit) {
-      throw new Error('Режим учёта не совпадает — обновите страницу и попробуйте снова');
-    }
-    const prepaid =
-      unit === 'lessons'
-        ? current.prepaid + Math.round(amount)
-        : current.prepaid + amount;
+    const prepaid = roundMoney(current.prepaid + moneyAmount);
     await updateStudent(id, { prepaid, receivedOn });
     bumpLessons((n) => n + 1);
   };
 
-  const correctBalance = async (id: string, net: number): Promise<void> => {
+  const correctBalance = async (
+    id: string,
+    moneyNet: number,
+  ): Promise<BalanceCorrectionReport | null> => {
     const current = store.get(studentsAtom).find((s) => s.id === id);
     if (!current) throw new Error('Ученик не найден');
-    const { prepaid, debt } = partsFromBalanceNet(net, current.balanceKind);
-    await updateStudent(id, { prepaid, debt });
+    const { prepaid, debt } = partsFromBalanceNet(roundMoney(moneyNet), 'money');
+    const updated = await updateStudent(id, { prepaid, debt });
     bumpLessons((n) => n + 1);
+    return updated.correction ?? null;
   };
 
   const archiveStudent = async (id: string): Promise<void> => {

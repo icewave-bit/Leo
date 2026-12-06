@@ -4,7 +4,7 @@ import { resolveBillingStudentId, listBillingDependentIds } from './billingStude
 import { recordBalanceMovement } from './balanceMovements.js';
 import { getPool } from './db.js';
 import { topUpRecurringSchedules } from './recurringSchedule.js';
-import type { AcademicUnits, BalanceKind, LessonStatus } from './types.js';
+import type { AcademicUnits, LessonStatus } from './types.js';
 import type { LessonRow, StudentRow } from './mappers.js';
 
 export function lessonEndUtc(startUtc: Date, durationMin: number): Date {
@@ -19,20 +19,12 @@ export function isLessonEnded(
   return now.getTime() >= lessonEndUtc(startUtc, durationMin).getTime();
 }
 
-/** Charge in the wallet holder’s units (payer for family billing). */
+/** Charge in money: the attendee's rate times academic hours. */
 export function computeWalletChargeAmount(
-  walletBalanceKind: BalanceKind,
-  walletRate: number | null,
   lessonRate: number | null,
   academicUnits: AcademicUnits,
 ): number | null {
-  if (walletBalanceKind === 'lessons') {
-    if (walletRate != null && walletRate > 0 && lessonRate != null) {
-      return (lessonRate * academicUnits) / walletRate;
-    }
-    return academicUnits;
-  }
-  if (lessonRate == null) return null;
+  if (lessonRate == null || lessonRate <= 0) return null;
   return lessonRate * academicUnits;
 }
 
@@ -121,8 +113,6 @@ export async function applyLessonBalanceCharge(
   const { payerId, payer } = await loadPayerForLessonStudent(client, student);
 
   const chargeAmount = computeWalletChargeAmount(
-    payer.balance_kind,
-    payer.rate !== null ? Number(payer.rate) : null,
     student.rate !== null ? Number(student.rate) : null,
     lesson.academic_units,
   );
@@ -359,24 +349,16 @@ const LESSON_BALANCE_SELECT = `id, student_id, start_utc, duration_min, academic
             balance_charged, balance_paid_applied,
             charge_prepaid_delta, charge_debt_delta`;
 
-/** Use payer prepaid to close family lesson debts, then wallet debt (FIFO). */
-export async function settleFamilyDebtsFromPrepaid(
+function moneyCents(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+async function listOpenFamilyLessonDebts(
   client: PoolClient,
   payerId: string,
-  maxCredit?: number,
-  parentMovementId?: string | null,
 ): Promise<LessonBalanceRow[]> {
-  const settled: LessonBalanceRow[] = [];
-  const payer = await loadStudent(client, payerId);
-  const prepaid = Number(payer.prepaid);
-  // maxCredit is a net increase and may come from writing down debt, not from
-  // new prepaid. Only the prepaid column can be spent.
-  let credit = Math.min(maxCredit ?? prepaid, prepaid);
-  if (credit <= 0) return settled;
-
   const dependentIds = await listBillingDependentIds(client, payerId);
   const familyIds = [payerId, ...dependentIds];
-
   const result = await client.query<LessonBalanceRow>(
     `SELECT ${LESSON_BALANCE_SELECT}
      FROM lessons
@@ -387,13 +369,33 @@ export async function settleFamilyDebtsFromPrepaid(
      ORDER BY start_utc ASC`,
     [familyIds],
   );
+  return result.rows;
+}
+
+/** Use payer prepaid to close family lesson debts, then wallet debt (FIFO). */
+export async function settleFamilyDebtsFromPrepaid(
+  client: PoolClient,
+  payerId: string,
+  maxCredit?: number,
+  parentMovementId?: string | null,
+  options?: { payWalletDebt?: boolean },
+): Promise<LessonBalanceRow[]> {
+  const settled: LessonBalanceRow[] = [];
+  const payer = await loadStudent(client, payerId);
+  const prepaid = Number(payer.prepaid);
+  // maxCredit is a net increase and may come from writing down debt, not from
+  // new prepaid. Only the prepaid column can be spent.
+  let credit = Math.min(maxCredit ?? prepaid, prepaid);
+  if (credit <= 0) return settled;
+
+  const openLessons = await listOpenFamilyLessonDebts(client, payerId);
 
   const paymentOpts = {
     burnPrepaid: true as const,
     ...(parentMovementId ? { parentMovementId } : {}),
   };
 
-  for (const row of result.rows) {
+  for (const row of openLessons) {
     const need = Number(row.charge_debt_delta);
     if (credit < need) break;
 
@@ -403,20 +405,11 @@ export async function settleFamilyDebtsFromPrepaid(
     settled.push(row);
   }
 
-  if (credit <= 0) return settled;
+  if (credit <= 0 || options?.payWalletDebt === false) return settled;
 
   // Only burn leftover prepaid against wallet debt when no open lesson debts remain.
-  const remainingOpen = await client.query<{ id: string }>(
-    `SELECT id
-     FROM lessons
-     WHERE student_id = ANY($1::uuid[])
-       AND balance_charged = true
-       AND balance_paid_applied = false
-       AND charge_debt_delta > 0
-     LIMIT 1`,
-    [familyIds],
-  );
-  if (remainingOpen.rows.length > 0) return settled;
+  const stillOpen = await listOpenFamilyLessonDebts(client, payerId);
+  if (stillOpen.length > 0) return settled;
 
   const payerReload = await loadStudent(client, payerId);
   const walletDebt = Number(payerReload.debt);
@@ -446,6 +439,113 @@ export async function settleLessonsFromBalanceTopUp(
   const credit = netAfter - netBefore;
   if (credit <= 0) return [];
   return settleFamilyDebtsFromPrepaid(client, studentId, credit, parentMovementId);
+}
+
+export interface CorrectionLessonEffect {
+  lessonId: string;
+  studentId: string;
+  amount: number;
+  startUtc: string;
+  effect: 'paid' | 'forgiven';
+  /** The lesson is now marked paid. A partial forgive leaves it unpaid. */
+  closed: boolean;
+}
+
+/**
+ * A correction already wrote the wallet. New prepaid pays oldest lesson debts
+ * the same way a top-up does. Any lesson debt still above the wallet is forgiven:
+ * the charge is cleared, so a later paid toggle is not cash and cannot restore it.
+ */
+export async function reconcileLessonsAfterBalanceCorrection(
+  client: PoolClient,
+  payerId: string,
+  prepaidBefore: number,
+  prepaidAfter: number,
+  parentMovementId?: string | null,
+): Promise<{ settled: LessonBalanceRow[]; effects: CorrectionLessonEffect[] }> {
+  const cash = Math.max(0, prepaidAfter - prepaidBefore);
+  const settled =
+    cash > 0
+      ? await settleFamilyDebtsFromPrepaid(client, payerId, cash, parentMovementId, {
+          payWalletDebt: false,
+        })
+      : [];
+  const forgiven = await forgiveOpenLessonDebtAboveWallet(client, payerId, parentMovementId);
+  return {
+    settled,
+    effects: [
+      ...settled.map((lesson) => ({
+        lessonId: lesson.id,
+        studentId: lesson.student_id,
+        amount: Number(lesson.charge_debt_delta),
+        startUtc: lesson.start_utc.toISOString(),
+        effect: 'paid' as const,
+        closed: true,
+      })),
+      ...forgiven,
+    ],
+  };
+}
+
+async function forgiveOpenLessonDebtAboveWallet(
+  client: PoolClient,
+  payerId: string,
+  parentMovementId?: string | null,
+): Promise<CorrectionLessonEffect[]> {
+  const payer = await loadStudent(client, payerId);
+  const open = await listOpenFamilyLessonDebts(client, payerId);
+  let excess = moneyCents(
+    open.reduce((sum, lesson) => sum + Number(lesson.charge_debt_delta), 0) - Number(payer.debt),
+  );
+  if (excess <= 0) return [];
+
+  const effects: CorrectionLessonEffect[] = [];
+  for (const lesson of open) {
+    if (excess <= 0) break;
+    const need = Number(lesson.charge_debt_delta);
+    const forgive = Math.min(need, excess);
+    const left = moneyCents(need - forgive);
+    const closed = left <= 0;
+    if (closed) {
+      await client.query(
+        `UPDATE lessons
+         SET charge_debt_delta = 0,
+             balance_paid_applied = true,
+             paid = true,
+             updated_at = now()
+         WHERE id = $1`,
+        [lesson.id],
+      );
+    } else {
+      await client.query(
+        `UPDATE lessons
+         SET charge_debt_delta = $1,
+             updated_at = now()
+         WHERE id = $2`,
+        [left, lesson.id],
+      );
+    }
+    await recordBalanceMovement(client, {
+      studentId: payerId,
+      chargedForStudentId: lesson.student_id !== payerId ? lesson.student_id : null,
+      lessonId: lesson.id,
+      occurredAt: lesson.start_utc,
+      kind: 'lesson_forgive',
+      prepaidDelta: 0,
+      debtDelta: -forgive,
+      parentMovementId: parentMovementId ?? null,
+    });
+    effects.push({
+      lessonId: lesson.id,
+      studentId: lesson.student_id,
+      amount: forgive,
+      startUtc: lesson.start_utc.toISOString(),
+      effect: 'forgiven',
+      closed,
+    });
+    excess = moneyCents(excess - forgive);
+  }
+  return effects;
 }
 
 export async function runAutoCompleteForTutor(

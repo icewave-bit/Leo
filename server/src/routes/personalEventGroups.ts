@@ -157,6 +157,12 @@ personalEventGroupsRouter.delete('/:id', async (req, res, next) => {
       req.params.id,
       req.tutorId,
     ]);
+    await query(
+      `UPDATE tutors
+       SET week_counter_personal_group_ids = array_remove(week_counter_personal_group_ids, $1::uuid)
+       WHERE id = $2`,
+      [req.params.id, req.tutorId],
+    );
     res.status(204).send();
   } catch (err) {
     next(err);

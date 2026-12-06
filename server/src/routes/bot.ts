@@ -29,6 +29,7 @@ const linkSchema = z.object({
 const TUTOR_COLUMNS = `id, email, name, initials, subject, timezone, academic_hour_min, week_starts_on,
   default_replenish_balance_kind, tax_rate_percent, tax_display_currency, hidden_weekdays,
   default_block_start_minutes, default_block_end_minutes, personal_event_outline,
+  week_counter_personal_group_ids,
   telegram_user_id::text, telegram_username,
   telegram_notify_enabled, telegram_notify_lead_minutes, telegram_notify_silent,
   telegram_notify_lessons, telegram_notify_personal, telegram_notify_personal_group_ids, created_at`;

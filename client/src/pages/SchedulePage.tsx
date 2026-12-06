@@ -34,14 +34,16 @@ import { useRecurringPersonalActions } from '../hooks/useRecurringPersonalAction
 import { useScheduleSlotActions } from '../hooks/useScheduleSlotActions';
 import { fmtWeekLabel } from '../utils/format';
 import { isLessonPast } from '../utils/lessonBalance';
-import { weekRailStats } from '../utils/scheduleStats';
+import { formatWeekHours, weekRailStats } from '../utils/scheduleStats';
 import {
   clampGridDayToVisible,
   shiftWeek,
   todayDayIndex,
+  weekCounterClock,
   weekRangeUtc,
   weekDayNames,
   type ViewLesson,
+  type ViewPersonalEvent,
   type SlotSheetState,
   slotAnchorFromElement,
 } from '../utils/schedule';
@@ -212,12 +214,30 @@ function Topbar({
   );
 }
 
-function RightRail({ lessons }: { lessons: ViewLesson[] }) {
+function RightRail({
+  lessons,
+  personalEvents,
+  academicHourMin,
+  groupIds,
+}: {
+  lessons: ViewLesson[];
+  personalEvents: ViewPersonalEvent[];
+  academicHourMin: number;
+  groupIds: readonly string[];
+}) {
   const weekStart = useAtomValue(weekStartAtom);
   const tz = useAtomValue(tutorTimezoneAtom);
-  const today = todayDayIndex(weekStart, tz) ?? 0;
+  const clock = weekCounterClock(weekStart, tz);
+  const today = clock.todayDayIndex ?? 0;
 
-  const { todayCount, completedCount, academicHours } = weekRailStats(lessons, today);
+  const { todayCount, completedCount, academicHours } = weekRailStats(lessons, today, {
+    events: personalEvents,
+    groupIds,
+    academicHourMin,
+    nowHours: clock.nowHours,
+    todayInWeek: clock.todayDayIndex != null,
+    weekIsPast: clock.weekIsPast,
+  });
 
   return (
     <aside className="rail">
@@ -234,7 +254,7 @@ function RightRail({ lessons }: { lessons: ViewLesson[] }) {
           </div>
           <div className="stat stat--sm">
             <span className="stat__big">
-              {academicHours}
+              {formatWeekHours(academicHours)}
               <span className="stat__unit">ч</span>
             </span>
             <span className="stat__lbl">на неделе</span>
@@ -482,7 +502,14 @@ export function SchedulePage() {
             />
           )}
         </main>
-        {!mobile && <RightRail lessons={lessons} />}
+        {!mobile && (
+          <RightRail
+            lessons={lessons}
+            personalEvents={personalEvents}
+            academicHourMin={tutor?.academicHourMin ?? 60}
+            groupIds={tutor?.weekCounterPersonalGroupIds ?? []}
+          />
+        )}
       </div>
       {slotSheet ? (
         <SlotActionSheet

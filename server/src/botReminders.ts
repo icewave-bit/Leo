@@ -227,8 +227,6 @@ function parseTelegramUserId(raw: string): number {
 function lessonReminderUnpaid(row: DueLessonRow): boolean {
   if (row.is_group) return false;
   const charge = computeWalletChargeAmount(
-    row.wallet_balance_kind,
-    row.wallet_rate != null ? Number(row.wallet_rate) : null,
     row.student_rate != null ? Number(row.student_rate) : null,
     row.academic_units as AcademicUnits,
   );

@@ -27,6 +27,7 @@ import { AppVersionFooter } from '../components/settings/AppVersionFooter';
 import { VisibleWeekdaysField } from '../components/settings/VisibleWeekdaysField';
 import { PersonalEventGroupsField } from '../components/settings/PersonalEventGroupsField';
 import { PersonalEventOutlineField } from '../components/settings/PersonalEventOutlineField';
+import { WeekCounterGroupsField } from '../components/settings/WeekCounterGroupsField';
 import { DefaultBlockHoursField } from '../components/settings/DefaultBlockHoursField';
 import { TelegramConnectField } from '../components/settings/TelegramConnectField';
 import { CurrentTimeIndicatorCard } from '../components/settings/CurrentTimeIndicatorCard';
@@ -166,6 +167,7 @@ export function SettingsPage() {
   };
 
   const outlineSeq = useRef(0);
+  const counterSeq = useRef(0);
 
   const savePersonalEventOutline = async (personalEventOutline: PersonalEventOutline) => {
     const current = store.get(tutorAtom);
@@ -180,6 +182,31 @@ export function SettingsPage() {
       if (outlineSeq.current !== seq) return;
       const latest = store.get(tutorAtom);
       if (latest) setTutor({ ...latest, personalEventOutline: previous });
+      setError(e instanceof Error ? e.message : 'Не удалось сохранить');
+    }
+  };
+
+  const saveWeekCounterGroups = async (weekCounterPersonalGroupIds: string[]) => {
+    const current = store.get(tutorAtom);
+    if (!current) return;
+    const previous = current.weekCounterPersonalGroupIds ?? [];
+    if (
+      previous.length === weekCounterPersonalGroupIds.length &&
+      previous.every((id) => weekCounterPersonalGroupIds.includes(id))
+    ) {
+      return;
+    }
+    const seq = ++counterSeq.current;
+    setError(null);
+    setSaved(false);
+    setTutor({ ...current, weekCounterPersonalGroupIds });
+    try {
+      await api.patchMe({ weekCounterPersonalGroupIds });
+      if (counterSeq.current === seq) setSaved(true);
+    } catch (e) {
+      if (counterSeq.current !== seq) return;
+      const latest = store.get(tutorAtom);
+      if (latest) setTutor({ ...latest, weekCounterPersonalGroupIds: previous });
       setError(e instanceof Error ? e.message : 'Не удалось сохранить');
     }
   };
@@ -324,8 +351,8 @@ export function SettingsPage() {
           <section className="settings-card">
             <SettingsCardHeader icon={SETTINGS_CARD_ICONS.replenish} title="Пополнение баланса" />
           <p className="settings-card__desc">
-            Какой тип баланса выбирать по умолчанию при открытии окна пополнения: уроки или деньги.
-            Если у ученика другой тип, он переключится с пересчётом по ставке.
+            В чём удобнее вводить пополнение: уроки или деньги. На счёте всегда сохраняются деньги.
+            Уроки пересчитываются по ставке ученика.
           </p>
           <div className="settings-card__seg">
             <BalanceKindSeg
@@ -400,7 +427,27 @@ export function SettingsPage() {
               Группы и цвет личных событий в расписании. У каждой группы своя стандартная
               длительность для новых событий.
             </p>
-            <PersonalEventGroupsField groups={groups} onChange={setGroups} />
+            <DrawerSpoiler title="Группы" className="settings-groups__spoiler">
+              <PersonalEventGroupsField groups={groups} onChange={setGroups} />
+            </DrawerSpoiler>
+          </section>
+
+          <section className="settings-card settings-card--compact">
+            <SettingsCardHeader icon={SETTINGS_CARD_ICONS.week} title="Счётчик недели" />
+            <p className="settings-card__desc">
+              Панель «Сегодня» в расписании может считать и личные события — по выбранным группам.
+            </p>
+            <DrawerSpoiler title="Какие группы считать" className="settings-week-counter__spoiler">
+              <p className="settings-card__hint">
+                Пока ничего не отмечено, считаются только уроки. Уже закончившиеся события входят в
+                «проведено», длительность переводится в академические часы.
+              </p>
+              <WeekCounterGroupsField
+                groups={groups}
+                selectedIds={tutor.weekCounterPersonalGroupIds ?? []}
+                onChange={(ids) => void saveWeekCounterGroups(ids)}
+              />
+            </DrawerSpoiler>
           </section>
 
           <section className="settings-card settings-card--compact">

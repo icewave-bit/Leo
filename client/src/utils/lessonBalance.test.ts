@@ -40,60 +40,33 @@ describe('isLessonPast', () => {
 });
 
 describe('walletChargeAmount', () => {
-  it('converts a lessons wallet with a positive wallet rate and a lesson rate', () => {
-    expect(walletChargeAmount('lessons', 20, 40, 1)).toBe((40 * 1) / 20);
-    expect(walletChargeAmount('lessons', 20, 40, 2)).toBe((40 * 2) / 20);
-    expect(walletChargeAmount('lessons', 15, 30, 1)).toBe(2);
-    expect(walletChargeAmount('lessons', 15, 30, 2)).toBe(4);
+  it('charges the attendee rate times academic hours', () => {
+    expect(walletChargeAmount(40, 1)).toBe(40);
+    expect(walletChargeAmount(40, 2)).toBe(80);
+    expect(walletChargeAmount(25, 1)).toBe(25);
+    expect(walletChargeAmount(25, 2)).toBe(50);
   });
 
-  it('returns academic units for a lessons wallet without a usable rate', () => {
-    expect(walletChargeAmount('lessons', null, 40, 1)).toBe(1);
-    expect(walletChargeAmount('lessons', null, 40, 2)).toBe(2);
-    expect(walletChargeAmount('lessons', 0, 40, 1)).toBe(1);
-    expect(walletChargeAmount('lessons', -5, 40, 2)).toBe(2);
-    expect(walletChargeAmount('lessons', 20, null, 1)).toBe(1);
-    expect(walletChargeAmount('lessons', 20, null, 2)).toBe(2);
-  });
-
-  it('charges lesson rate times units for a money wallet', () => {
-    expect(walletChargeAmount('money', 20, 40, 1)).toBe(40);
-    expect(walletChargeAmount('money', 20, 40, 2)).toBe(80);
-    expect(walletChargeAmount('money', null, 25, 1)).toBe(25);
-    expect(walletChargeAmount('money', null, 25, 2)).toBe(50);
-  });
-
-  it('returns null for a money wallet when the lesson rate is null', () => {
-    expect(walletChargeAmount('money', 20, null, 1)).toBeNull();
-    expect(walletChargeAmount('money', null, null, 2)).toBeNull();
+  it('returns null when the rate is missing or not positive', () => {
+    expect(walletChargeAmount(null, 1)).toBeNull();
+    expect(walletChargeAmount(0, 2)).toBeNull();
+    expect(walletChargeAmount(-5, 2)).toBeNull();
   });
 });
 
 describe('formatWalletChargeSummary', () => {
   it('returns null when the charge amount is null', () => {
-    expect(formatWalletChargeSummary('money', 20, null, 1, 'RUB')).toBeNull();
-    expect(formatWalletChargeSummary('money', null, null, 2, 'EUR')).toBeNull();
+    expect(formatWalletChargeSummary(null, 1, 'RUB')).toBeNull();
+    expect(formatWalletChargeSummary(0, 2, 'EUR')).toBeNull();
   });
 
-  it('returns a non-empty string that contains the amount', () => {
-    const lessons = formatWalletChargeSummary('lessons', 20, 40, 2, 'RUB');
-    expect(lessons).not.toBeNull();
-    expect(lessons!.length).toBeGreaterThan(0);
-    expect(lessons).toContain('4');
-
-    const single = formatWalletChargeSummary('lessons', null, null, 1, 'RUB');
-    expect(single).not.toBeNull();
-    expect(single!.length).toBeGreaterThan(0);
-    expect(single).toContain('1');
-
-    const money = formatWalletChargeSummary('money', null, 40, 1, 'RUB');
+  it('returns the money amount', () => {
+    const money = formatWalletChargeSummary(40, 1, 'RUB');
     expect(money).not.toBeNull();
-    expect(money!.length).toBeGreaterThan(0);
     expect(money).toContain('40');
 
-    const doubleMoney = formatWalletChargeSummary('money', 10, 25, 2, 'EUR');
+    const doubleMoney = formatWalletChargeSummary(25, 2, 'EUR');
     expect(doubleMoney).not.toBeNull();
-    expect(doubleMoney!.length).toBeGreaterThan(0);
     expect(doubleMoney).toContain('50');
   });
 });

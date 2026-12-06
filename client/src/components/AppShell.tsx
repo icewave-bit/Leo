@@ -10,6 +10,8 @@ import { useMobile } from '../hooks/useMobile';
 import { loadSchedule } from '../state/loadSchedule';
 import { Icon } from './Icon';
 import { LogoBrand } from './LogoBrand';
+import { TimezoneCatalogNotice } from './TimezoneCatalogNotice';
+import { WhatsNewNotice } from './WhatsNewNotice';
 import type { LineMdIconName } from '../icons/lineMd';
 
 export type ShellOutletContext = {
@@ -167,6 +169,8 @@ export function AppShell() {
         <ScheduleLoadBanner />
         <Outlet context={{ theme, resolvedTheme, setTheme, mobile } satisfies ShellOutletContext} />
       </div>
+      <TimezoneCatalogNotice />
+      <WhatsNewNotice />
     </div>
   );
 }

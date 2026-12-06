@@ -2,11 +2,12 @@ import {
   TIMEZONE_OPTIONS,
   coerceAppTimezone,
   timezoneOptionLabel,
+  type AppTimezone,
 } from '../utils/timezones';
 
 export interface TimezoneSelectProps {
   value: string;
-  onChange: (timezone: string) => void;
+  onChange: (timezone: AppTimezone) => void;
   id?: string;
   disabled?: boolean;
   /** Include a legacy value that is not in the catalog so the current row stays selectable. */

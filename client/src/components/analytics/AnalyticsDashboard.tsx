@@ -122,7 +122,7 @@ export function AnalyticsDashboard() {
           <p className="pay-toolbar__range">{range.label}</p>
           {!studentId ? (
             <p className="analytics-toolbar__meta">
-              {portfolio.total} уч. · {portfolio.withDebt} с долгом · {portfolio.lessonBalance} по урокам
+              {portfolio.total} уч. · {portfolio.withDebt} с долгом
             </p>
           ) : null}
         </div>

@@ -25,6 +25,7 @@ export interface BalanceMovementRow {
   debt_after: string;
   balance_kind: 'money' | 'lessons';
   parent_movement_id: string | null;
+  lesson_start_utc: string | null;
 }
 
 export interface BalanceMovementDto {
@@ -41,6 +42,8 @@ export interface BalanceMovementDto {
   debtAfter: number;
   balanceKind: 'money' | 'lessons';
   parentMovementId: string | null;
+  /** Lesson start, when this row is tied to a lesson. Display only. */
+  lessonStartUtc: string | null;
 }
 
 function toMovement(row: BalanceMovementRow): BalanceMovementDto {
@@ -58,6 +61,7 @@ function toMovement(row: BalanceMovementRow): BalanceMovementDto {
     debtAfter: Number(row.debt_after),
     balanceKind: row.balance_kind,
     parentMovementId: row.parent_movement_id,
+    lessonStartUtc: row.lesson_start_utc,
   };
 }
 
@@ -111,10 +115,12 @@ balanceMovementsRouter.get('/', async (req, res, next) => {
       `SELECT m.id, m.student_id, m.charged_for_student_id, m.lesson_id, m.occurred_at,
               m.received_on::text AS received_on, m.kind,
               m.prepaid_delta, m.debt_delta, m.prepaid_after, m.debt_after,
-              m.balance_kind, m.parent_movement_id
+              m.balance_kind, m.parent_movement_id,
+              l.start_utc AS lesson_start_utc
        FROM balance_movements m
        LEFT JOIN balance_movements parent
          ON parent.id = m.parent_movement_id AND parent.tutor_id = m.tutor_id
+       LEFT JOIN lessons l ON l.id = m.lesson_id
        WHERE m.tutor_id = $1
          AND ${effectiveAt} >= $2
          AND ${effectiveAt} < $3

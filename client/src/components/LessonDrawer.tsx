@@ -162,8 +162,6 @@ export function LessonDrawer({
         ) : null}
         {!deleteSeries && showBalanceOnDelete ? (
           <LessonBalanceConfirmOptions
-            walletBalanceKind={balanceStudent.balanceKind}
-            walletRate={balanceStudent.rate}
             lessonRate={stu.rate}
             academicUnits={lesson.academicUnits}
             currency={balanceStudent.currency}

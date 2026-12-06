@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BalanceMovement } from '../api/types';
-import { fmtBalanceAmount } from './format';
+import { fmtBalanceAmount, fmtBalanceNet, fmtLessonWhen } from './format';
 import type { ViewStudent } from './schedule';
 import { buildJournalRows, periodSummary } from './paymentJournal';
 
@@ -141,6 +141,50 @@ describe('buildJournalRows', () => {
     expect(rows[0]!.title).toBe('Пополнение');
     expect(rows[0]!.isCompoundReplenish).toBeFalsy();
     expect(rows[0]!.allocations).toBeUndefined();
+  });
+
+  it('nests forgiven and paid lessons under a correction and keeps the final balance', () => {
+    const correctionId = 'corr-1';
+    const movements: BalanceMovement[] = [
+      movement({
+        id: correctionId,
+        kind: 'manual',
+        prepaidDelta: 1500,
+        debtDelta: -4500,
+        prepaidAfter: 1500,
+        debtAfter: 0,
+        occurredAt: '2026-03-04T12:00:00.000Z',
+      }),
+      movement({
+        id: 'paid-1',
+        kind: 'lesson_paid',
+        parentMovementId: correctionId,
+        prepaidDelta: -4500,
+        debtDelta: -4500,
+        lessonId: 'l1',
+        occurredAt: '2026-03-04T12:00:00.000Z',
+        lessonStartUtc: '2026-03-01T07:00:00.000Z',
+      }),
+      movement({
+        id: 'forgive-1',
+        kind: 'lesson_forgive',
+        parentMovementId: correctionId,
+        prepaidDelta: 0,
+        debtDelta: -40,
+        lessonId: 'l2',
+        occurredAt: '2026-03-02T10:00:00.000Z',
+      }),
+    ];
+
+    const rows = buildJournalRows(movements, students, 'Europe/Moscow');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.title).toBe('Корректировка');
+    expect(rows[0]!.netLabel).toBe(fmtBalanceNet(1500, 0, 'money', 'EUR'));
+    expect(rows[0]!.allocations?.map((row) => row.title)).toEqual([
+      `Оплата урока · ${fmtLessonWhen('2026-03-01T07:00:00.000Z', 'Europe/Moscow')}`,
+      `Долг аннулирован · ${fmtLessonWhen('2026-03-02T10:00:00.000Z', 'Europe/Moscow')}`,
+      'Остаток на балансе',
+    ]);
   });
 });
 

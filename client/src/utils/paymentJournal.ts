@@ -10,6 +10,7 @@ export const MOVEMENT_LABELS: Record<BalanceMovementKind, string> = {
   manual: 'Корректировка',
   lesson_charge: 'Списание за урок',
   lesson_paid: 'Оплата урока',
+  lesson_forgive: 'Долг аннулирован',
   lesson_reverse: 'Отмена списания',
 };
 
@@ -176,6 +177,7 @@ export const MOVEMENT_TONE: Record<
 > = {
   replenish: 'credit',
   lesson_paid: 'credit',
+  lesson_forgive: 'neutral',
   lesson_charge: 'debt',
   lesson_reverse: 'neutral',
   manual: 'manual',
@@ -316,6 +318,7 @@ export function groupJournalMovements(
   rows: JournalRow[],
   allMovements: BalanceMovement[],
   students: Map<string, ViewStudent>,
+  timezone = 'UTC',
 ): JournalRow[] {
   const childrenByParent = new Map<string, BalanceMovement[]>();
   for (const m of allMovements) {
@@ -330,18 +333,33 @@ export function groupJournalMovements(
     if (!children || children.length === 0) return row;
 
     const allocations: JournalAllocation[] = [...children]
-      .sort((a, b) => a.occurredAt.localeCompare(b.occurredAt))
+      .sort((a, b) =>
+        (a.lessonStartUtc ?? a.occurredAt).localeCompare(b.lessonStartUtc ?? b.occurredAt),
+      )
       .map((child) => {
         const { title, chargedForName } = movementTitle(child, students);
+        const whenLabel = child.lessonStartUtc
+          ? movementWhenLabel({ occurredAt: child.lessonStartUtc, receivedOn: null }, timezone)
+          : movementWhenLabel(child, timezone);
+        const when = row.kind === 'manual' ? ` · ${whenLabel}` : '';
         return {
           id: child.id,
-          title,
+          title: `${title}${when}`,
           amountLabel: allocationAmountLabel(child, students),
           chargedForName,
         };
       });
 
     const isCompoundReplenish = row.kind === 'replenish';
+    const paidFromCorrection = children.some((child) => child.kind === 'lesson_paid');
+    if (row.kind === 'manual' && paidFromCorrection && row.prepaidDelta > 1e-9) {
+      allocations.push({
+        id: `${row.id}:remainder`,
+        title: 'Остаток на балансе',
+        amountLabel: fmtBalanceAmount(row.prepaidDelta, row.balanceKind, row.currency),
+        chargedForName: null,
+      });
+    }
     if (isCompoundReplenish) {
       const allocated = children.reduce(
         (sum, c) => sum + (Math.abs(c.debtDelta) > 1e-9 ? Math.abs(c.debtDelta) : Math.abs(c.prepaidDelta)),
@@ -375,7 +393,7 @@ export function buildJournalRows(
 ): JournalRow[] {
   const main = mainTimelineMovements(movements);
   const enriched = enrichMovements(main, students, timezone);
-  return groupJournalMovements(enriched, movements, students);
+  return groupJournalMovements(enriched, movements, students, timezone);
 }
 
 /** Balance after the operation (snapshot from DB, in that row’s units). */

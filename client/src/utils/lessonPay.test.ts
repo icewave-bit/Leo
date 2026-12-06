@@ -54,6 +54,6 @@ describe('lessonPay family billing', () => {
     const labelAlone = payToggleLabel(lesson, child);
     const labelFamily = payToggleLabel(lesson, child, payer);
     expect(labelAlone).toMatch(/будет долг/i);
-    expect(labelFamily).toMatch(/хватит уроков/i);
+    expect(labelFamily).toMatch(/хватит на балансе/i);
   });
 });

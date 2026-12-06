@@ -69,64 +69,13 @@ describe('lessonChargeUnits', () => {
     expect(lessonChargeUnits(student, 2)).toBeNull();
   });
 
-  it('converts lessons when both wallet and attendee rates are usable', () => {
-    const student = stubStudent({
-      balanceKind: 'lessons',
-      rate: 20,
-    });
+  it('charges the attendee rate in money and ignores the payer rate', () => {
     const attendee = stubStudent({ rate: 40 });
-    expect(lessonChargeUnits(attendee, 1, student)).toBe(2);
-    expect(lessonChargeUnits(attendee, 2, student)).toBe(4);
-    expect(
-      lessonChargeUnits(stubStudent({ balanceKind: 'lessons', rate: 20 }), 1),
-    ).toBe(1);
-  });
-
-  it('returns academic units for a lessons wallet without a usable rate', () => {
-    expect(
-      lessonChargeUnits(stubStudent({ balanceKind: 'lessons', rate: null }), 1),
-    ).toBe(1);
-    expect(
-      lessonChargeUnits(stubStudent({ balanceKind: 'lessons', rate: 0 }), 2),
-    ).toBe(2);
-    expect(
-      lessonChargeUnits(stubStudent({ balanceKind: 'lessons', rate: -5 }), 2),
-    ).toBe(2);
-    const wallet = stubStudent({
-      id: 'payer-1',
-      balanceKind: 'lessons',
-      rate: 20,
-    });
-    const attendee = stubStudent({ rate: null });
-    expect(lessonChargeUnits(attendee, 1, wallet)).toBe(1);
-    expect(lessonChargeUnits(attendee, 2, wallet)).toBe(2);
-  });
-
-  it('uses the payer wallet kind and rate with the attendee rate', () => {
-    const attendee = stubStudent({
-      balanceKind: 'money',
-      rate: 40,
-      prepaid: 0,
-    });
-    const lessonsPayer = stubStudent({
-      id: 'payer-1',
-      balanceKind: 'lessons',
-      rate: 20,
-    });
-    expect(lessonChargeUnits(attendee, 1, lessonsPayer)).toBe(2);
-    expect(lessonChargeUnits(attendee, 2, lessonsPayer)).toBe(4);
-
-    const moneyPayer = stubStudent({
-      id: 'payer-2',
-      balanceKind: 'money',
-      rate: 100,
-    });
-    const lessonsAttendee = stubStudent({
-      balanceKind: 'lessons',
-      rate: 10,
-    });
-    expect(lessonChargeUnits(lessonsAttendee, 2, moneyPayer)).toBe(20);
-    expect(lessonChargeUnits(lessonsAttendee, 1)).toBe(1);
+    const payer = stubStudent({ id: 'payer-1', rate: 20 });
+    expect(lessonChargeUnits(attendee, 1, payer)).toBe(40);
+    expect(lessonChargeUnits(attendee, 2, payer)).toBe(80);
+    expect(lessonChargeUnits(stubStudent({ rate: null }), 1, payer)).toBeNull();
+    expect(lessonChargeUnits(stubStudent({ rate: 0 }), 2)).toBeNull();
   });
 });
 
@@ -149,13 +98,12 @@ describe('wouldCoverFromPrepaid', () => {
     });
     expect(wouldCoverFromPrepaid(exact, 1)).toBe(true);
 
-    const lessons = stubStudent({
-      balanceKind: 'lessons',
+    const noPositiveRate = stubStudent({
       rate: null,
       prepaid: 2,
       debt: 0,
     });
-    expect(wouldCoverFromPrepaid(lessons, 2)).toBe(true);
+    expect(wouldCoverFromPrepaid(noPositiveRate, 2)).toBeNull();
   });
 
   it('is false when net balance is short of the charge', () => {

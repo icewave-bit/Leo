@@ -107,6 +107,7 @@ const SETTINGS_LABELS: Record<string, string> = {
   defaultBlockStartMinutes: 'начало блока',
   defaultBlockEndMinutes: 'конец блока',
   personalEventOutline: 'обводка событий',
+  weekCounterPersonalGroupIds: 'счётчик недели',
   telegramNotify: 'уведомления Telegram',
 };
 
@@ -894,6 +895,7 @@ const MOVEMENT_EFFECT: Record<string, string> = {
   manual: 'Корректировка баланса',
   lesson_charge: 'Списание за урок',
   lesson_paid: 'Оплата урока с баланса',
+  lesson_forgive: 'Долг за урок аннулирован',
   lesson_reverse: 'Отмена списания',
 };
 

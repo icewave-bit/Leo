@@ -402,9 +402,9 @@ describe('billing student', () => {
       .post('/api/students')
       .send({
         name: 'Sancho',
-        balanceKind: 'lessons',
+        balanceKind: 'money',
         prepaid: 0,
-        debt: 3,
+        debt: 36,
         rate: 12,
         currency: 'USD',
       })
@@ -444,9 +444,9 @@ describe('billing student', () => {
       .post('/api/students')
       .send({
         name: 'Sancho',
-        balanceKind: 'lessons',
+        balanceKind: 'money',
         prepaid: 0,
-        debt: 3,
+        debt: 36,
         rate: 12,
         currency: 'USD',
       })

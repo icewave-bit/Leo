@@ -33,6 +33,7 @@ interface TutorRow {
   default_block_start_minutes: number;
   default_block_end_minutes: number;
   personal_event_outline: PersonalEventOutline;
+  week_counter_personal_group_ids: string[];
   telegram_user_id: string | null;
   telegram_username: string | null;
   telegram_notify_enabled: boolean;
@@ -127,6 +128,7 @@ export function toTutor(row: TutorRow): Tutor {
     defaultBlockStartMinutes: row.default_block_start_minutes,
     defaultBlockEndMinutes: row.default_block_end_minutes,
     personalEventOutline: row.personal_event_outline,
+    weekCounterPersonalGroupIds: row.week_counter_personal_group_ids ?? [],
     telegramLinked: row.telegram_user_id != null,
     telegramUsername: row.telegram_username,
     telegramNotify: {

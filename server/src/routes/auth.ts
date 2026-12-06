@@ -76,6 +76,7 @@ const patchMeSchema = z
       .refine((n) => n % 60 === 0, 'Hour-aligned')
       .optional(),
     personalEventOutline: z.enum(['tab', 'frame', 'dashed']).optional(),
+    weekCounterPersonalGroupIds: z.array(z.string().uuid()).optional(),
     telegramNotify: telegramNotifyPatchSchema.optional(),
   })
   .refine((data) => Object.keys(data).length > 0, {
@@ -85,6 +86,7 @@ const patchMeSchema = z
 const TUTOR_COLUMNS = `id, email, name, initials, subject, timezone, academic_hour_min, week_starts_on,
   default_replenish_balance_kind, tax_rate_percent, tax_display_currency, hidden_weekdays,
   default_block_start_minutes, default_block_end_minutes, personal_event_outline,
+  week_counter_personal_group_ids,
   telegram_user_id::text, telegram_username,
   telegram_notify_enabled, telegram_notify_lead_minutes, telegram_notify_silent,
   telegram_notify_lessons, telegram_notify_personal, telegram_notify_personal_group_ids, created_at`;
@@ -258,6 +260,21 @@ authRouter.patch('/me', requireAuth, async (req, res, next) => {
     if (body.personalEventOutline !== undefined) {
       fields.push(`personal_event_outline = $${idx++}`);
       values.push(body.personalEventOutline);
+    }
+    if (body.weekCounterPersonalGroupIds !== undefined) {
+      const weekCounterPersonalGroupIds = [...new Set(body.weekCounterPersonalGroupIds)];
+      if (weekCounterPersonalGroupIds.length > 0) {
+        const owned = await query<{ id: string }>(
+          `SELECT id FROM personal_event_groups
+           WHERE tutor_id = $1 AND id = ANY($2::uuid[])`,
+          [req.tutorId, weekCounterPersonalGroupIds],
+        );
+        if (owned.rows.length !== weekCounterPersonalGroupIds.length) {
+          throw new AppError('VALIDATION', 400, 'Invalid personal event group id');
+        }
+      }
+      fields.push(`week_counter_personal_group_ids = $${idx++}`);
+      values.push(weekCounterPersonalGroupIds);
     }
     if (body.telegramNotify?.enabled !== undefined) {
       fields.push(`telegram_notify_enabled = $${idx++}`);

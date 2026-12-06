@@ -590,11 +590,10 @@ describe('portfolioSummary', () => {
     stubStudent({ id: 'flat', debt: 0, prepaid: 0, balanceKind: 'money' }),
   ];
 
-  it('counts debt, prepaid, and lesson-balance students', () => {
+  it('counts debt and prepaid students', () => {
     expect(portfolioSummary(students, null)).toEqual({
       withDebt: 2,
       withPrepaid: 2,
-      lessonBalance: 2,
       total: 4,
     });
   });
@@ -603,19 +602,16 @@ describe('portfolioSummary', () => {
     expect(portfolioSummary(students, 'debt')).toEqual({
       withDebt: 1,
       withPrepaid: 0,
-      lessonBalance: 0,
       total: 1,
     });
     expect(portfolioSummary(students, 'missing')).toEqual({
       withDebt: 0,
       withPrepaid: 0,
-      lessonBalance: 0,
       total: 0,
     });
     expect(portfolioSummary([], null)).toEqual({
       withDebt: 0,
       withPrepaid: 0,
-      lessonBalance: 0,
       total: 0,
     });
   });

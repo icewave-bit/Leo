@@ -9,19 +9,13 @@ export function studentNetBalance(student: ViewStudent): number {
 export function lessonChargeUnits(
   attendee: ViewStudent,
   academicUnits: AcademicUnits,
-  walletHolder?: ViewStudent,
+  _walletHolder?: ViewStudent,
 ): number | null {
   if (attendee.group) return null;
-  const wallet = walletHolder ?? attendee;
-  return walletChargeAmount(
-    wallet.balanceKind,
-    wallet.rate,
-    attendee.rate,
-    academicUnits,
-  );
+  return walletChargeAmount(attendee.rate, academicUnits);
 }
 
-/** На балансе хватит уроков — после проведения спишется с предоплаты (деньги уже были). */
+/** На балансе хватит денег — после проведения спишется с предоплаты. */
 export function wouldCoverFromPrepaid(
   attendee: ViewStudent,
   academicUnits: AcademicUnits,
@@ -69,7 +63,7 @@ export function plannedPayPreview(
   if (cover) {
     return {
       paid: true,
-      label: 'Оплачен — хватит уроков на балансе',
+      label: 'Оплачен — хватит на балансе',
     };
   }
   return {

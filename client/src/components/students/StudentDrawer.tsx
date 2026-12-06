@@ -23,10 +23,12 @@ import {
   isBillingDependent,
 } from '../../utils/billingStudent';
 import {
-  convertBalanceNet,
   formatBalanceNetInput,
+  lessonsInputToMoney,
+  moneyToLessonsInput,
   parseBalanceNetInput,
   partsFromBalanceNet,
+  roundMoney,
 } from '../../utils/balanceConvert';
 import {
   archivedStudentHistoryRange,
@@ -41,7 +43,6 @@ import {
 import { avatarHueStyle } from '../../utils/avatarStyle';
 import { hexFromHue, hueFromHex } from '../../utils/colorHue';
 import { studentToView, toUiStatus, type ViewStudent } from '../../utils/schedule';
-import { patchForBalanceKind } from '../../utils/studentBalanceKind';
 import { ColorPalettePicker } from '../ColorPalettePicker';
 import { DrawerSpoiler } from '../DrawerSpoiler';
 import { TimezoneSelect } from '../TimezoneSelect';
@@ -131,9 +132,17 @@ function fromStudent(s: ViewStudent): StudentFormValues {
   };
 }
 
+function formRate(form: StudentFormValues): number | null {
+  if (!form.rate.trim()) return null;
+  const rate = Number(form.rate);
+  return Number.isFinite(rate) && rate > 0 ? rate : null;
+}
+
 function balancePartsFromForm(form: StudentFormValues) {
-  const net = parseBalanceNetInput(form.balanceNet, form.balanceKind);
-  return partsFromBalanceNet(net, form.balanceKind);
+  const net = parseBalanceNetInput(form.balanceNet, 'money');
+  if (form.balanceKind === 'money') return partsFromBalanceNet(roundMoney(net), 'money');
+  const money = lessonsInputToMoney(net, formRate(form));
+  return partsFromBalanceNet(money ?? 0, 'money');
 }
 
 function toPayload(
@@ -171,7 +180,7 @@ function toPayload(
   const withBilling: UpdateStudentBody = {
     ...base,
     currency: form.currency,
-    balanceKind: form.balanceKind,
+    balanceKind: 'money',
     excludeFromTaxes: form.excludeFromTaxes,
     billingStudentId: form.isGroup ? null : form.billingStudentId,
   };
@@ -560,54 +569,25 @@ export function StudentDrawer({
   }, [allStudents, movements, previewStudent, defaultTz]);
 
   const onBalanceKindChange = (next: BalanceKind) => {
-    if (readOnly || billingDependent) return;
+    if (readOnly || billingDependent || mode !== 'create') return;
     if (next === form.balanceKind) return;
-
-    if (mode === 'create') {
-      userEditedRef.current = true;
-      const rateRaw = form.rate.trim() ? Number(form.rate) : null;
-      const rate = rateRaw != null && !Number.isNaN(rateRaw) && rateRaw > 0 ? rateRaw : null;
-      if (rate == null) {
-        setForm((f) => ({ ...f, balanceKind: next }));
-        return;
-      }
-      const net = parseBalanceNetInput(form.balanceNet, form.balanceKind);
-      const newNet = convertBalanceNet(net, form.balanceKind, next, rate);
-      setForm((f) => ({
-        ...f,
-        balanceKind: next,
-        balanceNet: String(newNet),
-      }));
+    const rate = formRate(form);
+    if (next === 'lessons' && rate == null) {
+      setError('Чтобы вводить баланс уроками, укажите ставку');
       return;
     }
-
-    if (!studentId || !existing) return;
-    const patch = patchForBalanceKind(existing, next);
-    if (!patch) return;
+    userEditedRef.current = true;
+    const shown = parseBalanceNetInput(form.balanceNet, 'money');
+    const money =
+      form.balanceKind === 'lessons' ? (lessonsInputToMoney(shown, rate) ?? shown) : roundMoney(shown);
+    const nextShown =
+      next === 'lessons' ? (moneyToLessonsInput(money, rate) ?? money) : money;
+    setError(null);
     setForm((f) => ({
       ...f,
       balanceKind: next,
-      balanceNet:
-        patch.prepaid != null && patch.debt != null
-          ? formatBalanceNetInput(patch.prepaid, patch.debt, next)
-          : f.balanceNet,
+      balanceNet: String(next === 'lessons' ? nextShown : roundMoney(nextShown)),
     }));
-    setSaving(true);
-    setError(null);
-    void updateStudent(studentId, patch)
-      .catch((e) => {
-        setError(e instanceof Error ? e.message : 'Не удалось сменить учёт');
-        setForm((f) => ({
-          ...f,
-          balanceKind: existing.balanceKind,
-          balanceNet: formatBalanceNetInput(
-            existing.prepaid,
-            existing.debt,
-            existing.balanceKind,
-          ),
-        }));
-      })
-      .finally(() => setSaving(false));
   };
 
   const set = <K extends keyof StudentFormValues>(key: K, value: StudentFormValues[K]) => {
@@ -808,33 +788,27 @@ export function StudentDrawer({
         </>
       )}
 
-      {(!readOnly || billingDependent) ? (
-        <div className={'balance-actions--readonly' + (billingDependent ? ' is-readonly' : '')}>
-          <BalanceKindSeg
-            value={billingPayer?.balanceKind ?? form.balanceKind}
-            disabled={readOnly || billingDependent}
-            onChange={onBalanceKindChange}
-          />
-          {mode === 'create' && !billingDependent ? (
-            <>
-              <p className="drawer-panel__hint">Отрицательное значение — долг.</p>
-              <label className="field">
-                <span className="field__label">
-                  {form.balanceKind === 'lessons'
-                    ? 'Стартовый баланс, уроков'
-                    : `Стартовый баланс, ${form.currency}`}
-                </span>
-                <input
-                  className="field__control tnum"
-                  type="number"
-                  step={form.balanceKind === 'lessons' ? 1 : 0.01}
-                  inputMode={form.balanceKind === 'lessons' ? 'numeric' : 'decimal'}
-                  value={form.balanceNet}
-                  onChange={(e) => set('balanceNet', e.target.value)}
-                />
-              </label>
-            </>
-          ) : null}
+      {mode === 'create' && !readOnly && !billingDependent ? (
+        <div className="balance-actions--readonly">
+          <BalanceKindSeg value={form.balanceKind} onChange={onBalanceKindChange} />
+          <p className="drawer-panel__hint">
+            Отрицательное значение — долг. Уроки сохраняются деньгами по ставке.
+          </p>
+          <label className="field">
+            <span className="field__label">
+              {form.balanceKind === 'lessons'
+                ? 'Стартовый баланс, уроков'
+                : `Стартовый баланс, ${form.currency}`}
+            </span>
+            <input
+              className="field__control tnum"
+              type="number"
+              step={0.01}
+              inputMode="decimal"
+              value={form.balanceNet}
+              onChange={(e) => set('balanceNet', e.target.value)}
+            />
+          </label>
         </div>
       ) : null}
 

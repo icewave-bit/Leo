@@ -6,6 +6,7 @@ export type BalanceMovementKind =
   | 'manual'
   | 'lesson_charge'
   | 'lesson_paid'
+  | 'lesson_forgive'
   | 'lesson_reverse';
 
 export async function recordBalanceMovement(
@@ -61,6 +62,30 @@ export async function recordBalanceMovement(
     ],
   );
   return inserted.rows[0]?.id ?? null;
+}
+
+/** Point a correction row at the wallet after lessons were paid or forgiven. */
+export async function rewriteMovementToWalletChange(
+  client: PoolClient,
+  movementId: string,
+  studentId: string,
+  prepaidBefore: number,
+  debtBefore: number,
+): Promise<void> {
+  const snap = await client.query<{ prepaid: string; debt: string }>(
+    `SELECT prepaid, debt FROM students WHERE id = $1`,
+    [studentId],
+  );
+  const row = snap.rows[0];
+  if (!row) return;
+  const prepaid = Number(row.prepaid);
+  const debt = Number(row.debt);
+  await client.query(
+    `UPDATE balance_movements
+     SET prepaid_delta = $2, debt_delta = $3, prepaid_after = $4, debt_after = $5
+     WHERE id = $1`,
+    [movementId, prepaid - prepaidBefore, debt - debtBefore, prepaid, debt],
+  );
 }
 
 export async function recordStudentBalancePatch(

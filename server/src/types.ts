@@ -39,6 +39,8 @@ export interface Tutor {
   defaultBlockEndMinutes: number;
   /** Personal schedule card outline style in week grid. */
   personalEventOutline: PersonalEventOutline;
+  /** Personal event groups counted in the schedule week panel. Empty = lessons only. */
+  weekCounterPersonalGroupIds: UUID[];
   /** Whether a Telegram account is linked for the bot. */
   telegramLinked: boolean;
   /** Telegram @username when linked (display only). */

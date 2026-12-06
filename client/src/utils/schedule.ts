@@ -234,6 +234,17 @@ function zonedHourMinute(iso: string, tz: string): { hour: number; minute: numbe
   return { hour, minute };
 }
 
+/** Where “today” sits relative to the open week, in the tutor zone. */
+export function weekCounterClock(weekStart: Date, timezone: string, now = new Date()) {
+  const idx = diffDateKeys(utcDateKey(weekStart), dateKeyInTz(now, timezone));
+  const { hour, minute } = zonedParts(now, timezone);
+  return {
+    todayDayIndex: idx >= 0 && idx < 7 ? idx : null,
+    nowHours: hour + minute / 60,
+    weekIsPast: idx >= 7,
+  };
+}
+
 /** Local wall-clock Y-M-D H:M in `timezone` → UTC Date. */
 export function wallClockToUtc(
   year: number,

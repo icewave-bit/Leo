@@ -123,12 +123,10 @@ export function isTaxableIncomeMovement(input: {
 /** Money equivalent in student currency for tax / NBRB conversion. */
 export function replenishDeltaAsMoney(
   prepaidDelta: number,
-  balanceKind: BalanceKind,
-  studentRate: number | null,
+  _balanceKind: BalanceKind,
+  _studentRate: number | null,
 ): number | null {
-  if (balanceKind === 'money') return roundMoney(prepaidDelta);
-  if (studentRate == null || studentRate <= 0) return null;
-  return roundMoney(prepaidDelta * studentRate);
+  return roundMoney(prepaidDelta);
 }
 
 /** Money received when a lesson debt is settled (debt_delta is negative). */

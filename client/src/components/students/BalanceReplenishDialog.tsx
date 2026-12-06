@@ -1,14 +1,13 @@
 import { useAtomValue } from 'jotai';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { BalanceKind } from '../../api/types';
 import { tutorAtom, tutorTimezoneAtom } from '../../atoms/auth';
 import { studentsAtom } from '../../atoms/schedule';
 import { useStudentActions } from '../../hooks/useStudentActions';
-import { useAppStore } from '../../hooks/useAppStore';
+import { lessonsInputToMoney, roundMoney } from '../../utils/balanceConvert';
 import { fmtBalanceAmount, fmtBalanceNet, fmtMoney, lessonCountLabel } from '../../utils/format';
 import { fmtDateKey, todayDateKey } from '../../utils/dateKey';
 import { findBillingPayer, isBillingDependent } from '../../utils/billingStudent';
-import { patchForBalanceKind } from '../../utils/studentBalanceKind';
 import type { ViewStudent } from '../../utils/schedule';
 import { BalanceKindSeg } from '../BalanceKindSeg';
 import { StudentBalance } from '../StudentBalance';
@@ -24,10 +23,10 @@ export interface BalanceReplenishDialogProps {
   onOpenStudent?: (studentId: string) => void;
 }
 
-function parseAmount(raw: string, balanceKind: ViewStudent['balanceKind']): number | null {
+function parseAmount(raw: string): number | null {
   const n = Number(raw.replace(',', '.'));
   if (!Number.isFinite(n) || n <= 0) return null;
-  return balanceKind === 'lessons' ? Math.round(n) : Math.round(n * 100) / 100;
+  return n;
 }
 
 export function BalanceReplenishDialog({
@@ -42,11 +41,9 @@ export function BalanceReplenishDialog({
   const students = useAtomValue(studentsAtom);
   const preferred = tutor?.defaultReplenishBalanceKind ?? 'money';
   const weekStartsOn = tutor?.weekStartsOn ?? 'monday';
-  const store = useAppStore();
-  const { replenishBalance, updateStudent } = useStudentActions();
+  const { replenishBalance } = useStudentActions();
   const titleId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
-  const kindTouchedRef = useRef(false);
   const [amount, setAmount] = useState('');
   const [receivedOn, setReceivedOn] = useState(() => todayDateKey(timezone));
   const [dialogKind, setDialogKind] = useState<BalanceKind>(student.balanceKind);
@@ -58,18 +55,7 @@ export function BalanceReplenishDialog({
   const billingPayer = billingDependent ? findBillingPayer(students, student) : undefined;
   const readonly = billingDependent;
   const displayCurrency = billingPayer?.currency ?? student.currency;
-  const displayBalanceKind = billingPayer?.balanceKind ?? student.balanceKind;
-
-  const persistBalanceKind = useCallback(
-    async (next: BalanceKind) => {
-      const current =
-        store.get(studentsAtom).find((s) => s.id === student.id) ?? student;
-      const patch = patchForBalanceKind(current, next);
-      if (!patch) return;
-      await updateStudent(student.id, patch);
-    },
-    [student, store, updateStudent],
-  );
+  const displayBalanceKind = billingPayer?.balanceKind ?? 'money';
 
   const focusInput = () => {
     if (readonly) return;
@@ -78,14 +64,15 @@ export function BalanceReplenishDialog({
 
   useEffect(() => {
     if (!open) return;
-    kindTouchedRef.current = false;
     setAmount('');
     setReceivedOn(todayDateKey(timezone));
     setError(null);
     setSaving(false);
-    setDialogKind(billingPayer?.balanceKind ?? student.balanceKind);
+    setDialogKind(
+      preferred === 'lessons' && student.rate != null && student.rate > 0 ? 'lessons' : 'money',
+    );
     focusInput();
-  }, [open, student.id, billingPayer?.balanceKind, student.balanceKind, readonly, timezone]);
+  }, [open, student.id, preferred, student.rate, readonly, timezone]);
 
   useEffect(() => {
     if (!open) return;
@@ -97,15 +84,23 @@ export function BalanceReplenishDialog({
   }, [open, busy, onClose]);
 
   const kind = dialogKind;
-  const add = parseAmount(amount, kind);
-  const net = student.prepaid - student.debt;
-  const afterNet = add != null ? net + add : null;
+  const add = parseAmount(amount);
+  const moneyAdd =
+    add == null
+      ? null
+      : kind === 'lessons'
+        ? lessonsInputToMoney(add, student.rate)
+        : roundMoney(add);
+  const net = roundMoney(student.prepaid - student.debt);
+  const afterNet = moneyAdd != null ? roundMoney(net + moneyAdd) : null;
   const hasDebt = readonly ? student.openLessonDebt > 0 : student.debt > 0;
-  const kindDiffers = !readonly && kind !== student.balanceKind;
 
   const onBalanceKindChange = (next: BalanceKind) => {
     if (readonly || next === kind || saving) return;
-    kindTouchedRef.current = true;
+    if (next === 'lessons' && !(student.rate != null && student.rate > 0)) {
+      setError('Чтобы пополнить уроками, укажите ставку ученика');
+      return;
+    }
     setDialogKind(next);
     setAmount('');
     setError(null);
@@ -113,10 +108,10 @@ export function BalanceReplenishDialog({
 
   const submit = async () => {
     if (readonly) return;
-    if (add == null) {
+    if (add == null || moneyAdd == null) {
       setError(
         kind === 'lessons'
-          ? 'Укажите целое число уроков больше нуля'
+          ? 'Укажите число уроков больше нуля и ставку ученика'
           : 'Укажите сумму больше нуля',
       );
       return;
@@ -124,12 +119,7 @@ export function BalanceReplenishDialog({
     setSaving(true);
     setError(null);
     try {
-      const latest =
-        store.get(studentsAtom).find((s) => s.id === student.id) ?? student;
-      if (kindTouchedRef.current && kind !== latest.balanceKind) {
-        await persistBalanceKind(kind);
-      }
-      await replenishBalance(student.id, add, kind, receivedOn);
+      await replenishBalance(student.id, moneyAdd, receivedOn);
       onReplenished?.();
       onClose();
     } catch (e) {
@@ -200,17 +190,9 @@ export function BalanceReplenishDialog({
             />
           </div>
 
-        {!readonly && kindDiffers ? (
-          <p className="replenish__hint replenish__hint--warn">
-            Пополнение в {kind === 'lessons' ? 'уроках' : student.currency}. При сохранении
-            переключим учёт с{' '}
-            {student.balanceKind === 'lessons' ? 'уроков' : student.currency}.
-          </p>
-        ) : !readonly && preferred !== student.balanceKind ? (
+        {!readonly && kind === 'lessons' && student.rate != null && student.rate > 0 ? (
           <p className="replenish__hint">
-            Учёт у ученика в {student.balanceKind === 'lessons' ? 'уроках' : student.currency}.
-            {preferred === 'lessons' ? ' Чтобы пополнить уроками' : ' Чтобы пополнить деньгами'}
-            , выберите «{preferred === 'lessons' ? 'Уроки' : 'Деньги'}».
+            1 урок = {fmtMoney(student.rate, student.currency)}. На баланс записываются деньги.
           </p>
         ) : null}
 
@@ -281,23 +263,15 @@ export function BalanceReplenishDialog({
           </label>
         </details>
 
-        {!readonly && afterNet != null && !kindDiffers ? (
+        {!readonly && afterNet != null && moneyAdd != null ? (
           <p className="replenish__preview">
-            Баланс: {fmtBalanceNet(student.prepaid, student.debt, kind, student.currency)}
+            Баланс: {fmtBalanceNet(student.prepaid, student.debt, 'money', student.currency)}
             {' → '}
-            <strong>
-              {fmtBalanceNet(student.prepaid + add!, student.debt, kind, student.currency)}
-            </strong>
+            <strong>{fmtMoney(afterNet, student.currency)}</strong>
             {student.rate != null && student.rate > 0 ? (
               <span className="replenish__preview-sub">
                 {' '}
-                (
-                {kind === 'lessons' ? (
-                  <>~{fmtMoney(afterNet! * student.rate, student.currency)}</>
-                ) : (
-                  <>~{lessonCountLabel(afterNet! / student.rate)}</>
-                )}{' '}
-                по ставке)
+                (~{lessonCountLabel(afterNet / student.rate)} по ставке)
               </span>
             ) : null}
           </p>
@@ -333,7 +307,13 @@ export function BalanceReplenishDialog({
             disabled={busy || readonly || add == null}
             tabIndex={readonly ? -1 : undefined}
           >
-            {busy ? 'Сохранение…' : `Пополнить${add != null ? ` +${fmtBalanceAmount(add, kind, student.currency)}` : ''}`}
+            {busy
+              ? 'Сохранение…'
+              : `Пополнить${
+                  moneyAdd != null
+                    ? ` +${fmtBalanceAmount(moneyAdd, 'money', student.currency)}`
+                    : ''
+                }`}
           </button>
         </div>
       </div>

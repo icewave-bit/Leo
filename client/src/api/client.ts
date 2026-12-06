@@ -2,6 +2,7 @@ import type {
   ApiError,
   ActivityLogPage,
   ActivityLogRelated,
+  BalanceCorrectionReport,
   BalanceMovement,
   BillingDebtBreakdown,
   CreateStudentBody,
@@ -113,7 +114,10 @@ export const api = {
   createStudent: (body: CreateStudentBody) =>
     request<Student>('/api/students', { method: 'POST', json: body }),
   updateStudent: (id: string, body: UpdateStudentBody) =>
-    request<Student>(`/api/students/${id}`, { method: 'PATCH', json: body }),
+    request<Student & { correction?: BalanceCorrectionReport }>(`/api/students/${id}`, {
+      method: 'PATCH',
+      json: body,
+    }),
   archiveStudent: (id: string) =>
     request<Student>(`/api/students/${id}/archive`, { method: 'POST' }),
   restoreStudent: (id: string) =>

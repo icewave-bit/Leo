@@ -37,6 +37,8 @@ export interface Tutor {
   defaultBlockEndMinutes: number;
   /** Personal schedule card outline in week grid. */
   personalEventOutline: PersonalEventOutline;
+  /** Personal event groups counted in the schedule week panel. Empty = lessons only. */
+  weekCounterPersonalGroupIds: string[];
   telegramLinked: boolean;
   telegramUsername: string | null;
   telegramNotify: TelegramNotify;
@@ -65,6 +67,7 @@ export type PatchTutorBody = {
   defaultBlockStartMinutes?: number;
   defaultBlockEndMinutes?: number;
   personalEventOutline?: PersonalEventOutline;
+  weekCounterPersonalGroupIds?: string[];
   telegramNotify?: {
     enabled?: boolean;
     leadMinutes?: TelegramNotifyLeadMinutes;
@@ -167,7 +170,24 @@ export type BalanceMovementKind =
   | 'manual'
   | 'lesson_charge'
   | 'lesson_paid'
+  | 'lesson_forgive'
   | 'lesson_reverse';
+
+export interface BalanceCorrectionLesson {
+  lessonId: string;
+  studentId: string;
+  studentName: string;
+  amount: number;
+  startUtc: string;
+  effect: 'paid' | 'forgiven';
+  closed: boolean;
+}
+
+export interface BalanceCorrectionReport {
+  requestedNet: number;
+  resultNet: number;
+  lessons: BalanceCorrectionLesson[];
+}
 
 export interface BalanceMovement {
   id: string;
@@ -184,6 +204,8 @@ export interface BalanceMovement {
   debtAfter: number;
   balanceKind: BalanceKind;
   parentMovementId: string | null;
+  /** Lesson start when the row is tied to a lesson. Absent on older payloads. */
+  lessonStartUtc?: string | null;
 }
 
 export interface Lesson {

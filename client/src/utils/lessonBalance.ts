@@ -1,6 +1,6 @@
-import type { AcademicUnits, BalanceKind } from '../api/types';
+import type { AcademicUnits } from '../api/types';
 import { lessonPrice } from './academicHour';
-import { fmtBalanceAmount } from './format';
+import { fmtMoney } from './format';
 
 export function lessonEndUtcIso(startUtc: string, durationMin: number): Date {
   return new Date(new Date(startUtc).getTime() + durationMin * 60_000);
@@ -14,36 +14,21 @@ export function isLessonPast(
   return now.getTime() >= lessonEndUtcIso(startUtc, durationMin).getTime();
 }
 
-/** Charge in the wallet holder’s units (payer for family billing). */
+/** Charge in money: the attendee's rate times academic hours. */
 export function walletChargeAmount(
-  walletBalanceKind: BalanceKind,
-  walletRate: number | null,
   lessonRate: number | null,
   academicUnits: AcademicUnits,
 ): number | null {
-  if (walletBalanceKind === 'lessons') {
-    if (walletRate != null && walletRate > 0 && lessonRate != null) {
-      return (lessonRate * academicUnits) / walletRate;
-    }
-    return academicUnits;
-  }
-  if (lessonRate == null) return null;
+  if (lessonRate == null || lessonRate <= 0) return null;
   return lessonPrice(lessonRate, academicUnits);
 }
 
 export function formatWalletChargeSummary(
-  walletBalanceKind: BalanceKind,
-  walletRate: number | null,
   lessonRate: number | null,
   academicUnits: AcademicUnits,
   currency: string,
 ): string | null {
-  const amount = walletChargeAmount(
-    walletBalanceKind,
-    walletRate,
-    lessonRate,
-    academicUnits,
-  );
+  const amount = walletChargeAmount(lessonRate, academicUnits);
   if (amount == null) return null;
-  return fmtBalanceAmount(amount, walletBalanceKind, currency);
+  return fmtMoney(amount, currency);
 }
