@@ -413,9 +413,266 @@ describe('vacations', () => {
 
     const rows = await outboxRows();
     const vacationRows = rows.filter((row) => row.kind === 'vacation');
-    expect(vacationRows.map((row) => row.role).sort()).toEqual(['student', 'student']);
-    expect(vacationRows.map((row) => row.telegram_user_id).sort()).toEqual(['910007', '910008']);
-    expect(vacationRows.some((row) => row.telegram_user_id === '510007')).toBe(false);
+    expect(vacationRows.map((row) => row.role).sort()).toEqual(['student', 'student', 'tutor']);
+    expect(vacationRows.map((row) => row.telegram_user_id).sort()).toEqual(['510007', '910007', '910008']);
+
+    const tutorNotice = vacationRows.find((row) => row.role === 'tutor');
+    expect(tutorNotice?.payload).toMatchObject({
+      scope: 'tutor',
+      startDate: '2030-10-07',
+      endDate: '2030-10-20',
+      removedStarts: [],
+      unchangedStarts: [],
+      timezone: 'UTC',
+    });
+    const removedLessons = tutorNotice?.payload.removedLessons as Array<{
+      studentName: string;
+      startUtc: string;
+    }>;
+    expect(removedLessons).toEqual([
+      { studentName: 'Anna', startUtc: annaLesson.startUtc },
+      { studentName: 'Boris', startUtc: borisLesson.startUtc },
+    ]);
+    expect(tutorNotice?.payload.removedEvents).toEqual([
+      { title: 'Work call', startUtc: workEvent.body.startUtc },
+    ]);
+
+    for (const row of vacationRows.filter((item) => item.role === 'student')) {
+      expect(row.payload.removedLessons).toEqual([]);
+      expect(row.payload.removedEvents).toEqual([]);
+      expect(row.payload.unchangedStarts).toEqual([]);
+      expect(row.payload.removedStarts).toHaveLength(1);
+    }
+  });
+
+  it('11. tutor vacation skips students with nothing hidden and drops a stale notice', async () => {
+    const { agent } = await registerTutor(app, { timezone: 'Europe/Moscow' });
+    await linkTutorTelegram(agent, app, '510011');
+    const kate = await createStudent(agent, 'Kate', { telegramUsername: 'vac_kate_11' });
+    const mira = await createStudent(agent, 'Mira', { telegramUsername: 'vac_mira_11' });
+    await request(app)
+      .post('/api/bot/student/register')
+      .set('Authorization', `Bearer ${botToken()}`)
+      .send({ telegramUserId: '910011', telegramUsername: 'vac_kate_11' })
+      .expect(200);
+    await request(app)
+      .post('/api/bot/student/register')
+      .set('Authorization', `Bearer ${botToken()}`)
+      .send({ telegramUserId: '910012', telegramUsername: 'vac_mira_11' })
+      .expect(200);
+
+    const before = [
+      await createLesson(agent, kate.id, '2030-12-08T16:00:00.000Z'),
+      await createLesson(agent, kate.id, '2030-12-15T16:00:00.000Z'),
+      await createLesson(agent, kate.id, '2030-12-22T16:00:00.000Z'),
+    ];
+    const hidden = await createLesson(agent, kate.id, '2030-12-26T16:00:00.000Z');
+    const next = await createLesson(agent, kate.id, '2030-12-29T16:00:00.000Z');
+    await createLesson(agent, mira.id, '2030-12-08T16:00:00.000Z');
+    await createLesson(agent, mira.id, '2030-12-15T16:00:00.000Z');
+    await createLesson(agent, mira.id, '2030-12-22T16:00:00.000Z');
+
+    const created = await agent
+      .post('/api/vacations')
+      .send({ startDate: '2030-12-25', endDate: '2030-12-28' })
+      .expect(201);
+
+    let vacationRows = (await outboxRows()).filter((row) => row.kind === 'vacation');
+    expect(vacationRows.map((row) => row.telegram_user_id).sort()).toEqual(['510011', '910011']);
+    const kateNotice = vacationRows.find((row) => row.telegram_user_id === '910011');
+    expect(kateNotice?.payload.removedStarts).toEqual([hidden.startUtc]);
+    expect(kateNotice?.payload.unchangedStarts).toEqual(before.map((lesson) => lesson.startUtc));
+    expect(kateNotice?.payload.nextStartUtc).toBe(next.startUtc);
+    expect(kateNotice?.payload.removedLessons).toEqual([]);
+    expect(kateNotice?.payload.timezone).toBe('Europe/Moscow');
+
+    await agent
+      .patch(`/api/vacations/${created.body.id}`)
+      .send({ startDate: '2031-01-06', endDate: '2031-01-06' })
+      .expect(200);
+
+    vacationRows = (await outboxRows()).filter((row) => row.kind === 'vacation');
+    expect(vacationRows.map((row) => row.telegram_user_id)).toEqual(['510011']);
+    expect(vacationRows[0]?.role).toBe('tutor');
+    expect(vacationRows[0]?.payload.removedLessons).toEqual([]);
+    expect(vacationRows[0]?.payload.removedEvents).toEqual([]);
+    expect(vacationRows[0]?.payload.timezone).toBe('Europe/Moscow');
+  });
+
+  it('12. student outside the window gets no vacation or cancellation notice', async () => {
+    const { agent } = await registerTutor(app, { timezone: 'Europe/Moscow' });
+    await linkTutorTelegram(agent, app, '510012');
+    const kate = await createStudent(agent, 'Kate', { telegramUsername: 'vac_kate_12' });
+    const mira = await createStudent(agent, 'Mira', { telegramUsername: 'vac_mira_12' });
+    await request(app)
+      .post('/api/bot/student/register')
+      .set('Authorization', `Bearer ${botToken()}`)
+      .send({ telegramUserId: '910013', telegramUsername: 'vac_kate_12' })
+      .expect(200);
+    await request(app)
+      .post('/api/bot/student/register')
+      .set('Authorization', `Bearer ${botToken()}`)
+      .send({ telegramUserId: '910014', telegramUsername: 'vac_mira_12' })
+      .expect(200);
+
+    await createLesson(agent, mira.id, '2030-12-08T16:00:00.000Z');
+    await createLesson(agent, mira.id, '2030-12-22T16:00:00.000Z');
+    await createLesson(agent, kate.id, '2030-12-26T16:00:00.000Z');
+
+    const created = await agent
+      .post('/api/vacations')
+      .send({ startDate: '2030-12-25', endDate: '2030-12-28' })
+      .expect(201);
+
+    const createdRows = (await outboxRows()).filter((row) => row.kind === 'vacation');
+    expect(createdRows.map((row) => row.telegram_user_id).sort()).toEqual(['510012', '910013']);
+    expect(createdRows.some((row) => row.telegram_user_id === '910014')).toBe(false);
+
+    await query(
+      `UPDATE vacations SET notified_at = now() WHERE id = $1`,
+      [created.body.id],
+    );
+    await query(
+      `UPDATE telegram_notification_outbox SET available_at = now() - interval '1 second' WHERE entity_id = $1`,
+      [created.body.id],
+    );
+
+    await agent.post(`/api/vacations/${created.body.id}/return`).expect(200);
+
+    const rows = await outboxRows();
+    const miraRows = rows.filter((row) => row.telegram_user_id === '910014');
+    expect(miraRows.filter((row) => row.kind === 'vacation')).toEqual([]);
+    expect(miraRows.filter((row) => row.kind === 'vacation_cancelled')).toEqual([]);
+    expect(rows.filter((row) => row.kind === 'vacation')).toEqual([]);
+    expect(rows.some((row) => row.kind === 'vacation_cancelled' && row.telegram_user_id === '910013')).toBe(
+      true,
+    );
+  });
+
+  it('15. edit that restores one student then return notifies only the still-hidden student', async () => {
+    const { agent } = await registerTutor(app, { timezone: 'Europe/Moscow' });
+    await linkTutorTelegram(agent, app, '510015');
+    const anna = await createStudent(agent, 'Anna', { telegramUsername: 'vac_anna_15' });
+    const boris = await createStudent(agent, 'Boris', { telegramUsername: 'vac_boris_15' });
+    await request(app)
+      .post('/api/bot/student/register')
+      .set('Authorization', `Bearer ${botToken()}`)
+      .send({ telegramUserId: '910017', telegramUsername: 'vac_anna_15' })
+      .expect(200);
+    await request(app)
+      .post('/api/bot/student/register')
+      .set('Authorization', `Bearer ${botToken()}`)
+      .send({ telegramUserId: '910018', telegramUsername: 'vac_boris_15' })
+      .expect(200);
+
+    await createLesson(agent, anna.id, '2030-12-26T16:00:00.000Z');
+    await createLesson(agent, boris.id, '2030-12-27T16:00:00.000Z');
+
+    const created = await agent
+      .post('/api/vacations')
+      .send({ startDate: '2030-12-25', endDate: '2030-12-28' })
+      .expect(201);
+
+    const createdIds = (await outboxRows())
+      .filter((row) => row.kind === 'vacation')
+      .map((row) => row.telegram_user_id)
+      .sort();
+    expect(createdIds).toEqual(['510015', '910017', '910018']);
+
+    await query(`UPDATE vacations SET notified_at = now() WHERE id = $1`, [created.body.id]);
+
+    await agent
+      .patch(`/api/vacations/${created.body.id}`)
+      .send({ startDate: '2030-12-27', endDate: '2030-12-28' })
+      .expect(200);
+
+    const afterPatch = (await outboxRows()).filter((row) => row.kind === 'vacation');
+    expect(afterPatch.some((row) => row.telegram_user_id === '910017')).toBe(false);
+    expect(afterPatch.some((row) => row.telegram_user_id === '910018')).toBe(true);
+
+    await agent.post(`/api/vacations/${created.body.id}/return`).expect(200);
+
+    const cancelled = (await outboxRows()).filter((row) => row.kind === 'vacation_cancelled');
+    expect(cancelled.map((row) => row.telegram_user_id).sort()).toEqual(['910018']);
+    expect(cancelled[0]?.role).toBe('student');
+  });
+
+  it('13. duplicate pending vacation rows collapse to one updated row', async () => {
+    const { agent } = await registerTutor(app, { timezone: 'UTC' });
+    await linkTutorTelegram(agent, app, '510013');
+    const student = await createStudent(agent, 'Leo', { telegramUsername: 'vac_stu_13' });
+    await request(app)
+      .post('/api/bot/student/register')
+      .set('Authorization', `Bearer ${botToken()}`)
+      .send({ telegramUserId: '910015', telegramUsername: 'vac_stu_13' })
+      .expect(200);
+
+    await createLesson(agent, student.id, '2030-10-08T15:00:00.000Z');
+    const created = await agent
+      .post('/api/vacations')
+      .send({ startDate: '2030-10-07', endDate: '2030-10-20' })
+      .expect(201);
+
+    const before = (await outboxRows()).filter(
+      (row) => row.kind === 'vacation' && row.telegram_user_id === '910015' && row.role === 'student',
+    );
+    expect(before).toHaveLength(1);
+    await query(
+      `INSERT INTO telegram_notification_outbox
+         (kind, telegram_user_id, role, entity_id, payload, available_at)
+       SELECT kind, telegram_user_id, role, entity_id, payload, now() - interval '1 day'
+       FROM telegram_notification_outbox
+       WHERE id = $1`,
+      [before[0]!.id],
+    );
+    await query(
+      `UPDATE telegram_notification_outbox SET available_at = now() - interval '1 day' WHERE entity_id = $1`,
+      [created.body.id],
+    );
+
+    const beforeMs = Date.now();
+    await agent
+      .patch(`/api/vacations/${created.body.id}`)
+      .send({ endDate: '2030-10-21' })
+      .expect(200);
+    const afterMs = Date.now();
+
+    const studentRows = (await outboxRows()).filter(
+      (row) => row.kind === 'vacation' && row.telegram_user_id === '910015' && row.role === 'student',
+    );
+    expect(studentRows).toHaveLength(1);
+    expect(studentRows[0]?.payload.endDate).toBe('2030-10-21');
+    const available = studentRows[0]!.available_at.getTime();
+    expect(available).toBeGreaterThanOrEqual(beforeMs + VACATION_NOTIFY_DELAY_MS - 2000);
+    expect(available).toBeLessThanOrEqual(afterMs + VACATION_NOTIFY_DELAY_MS + 2000);
+  });
+
+  it('14. tutor-scope student notice uses the tutor timezone used to classify dates', async () => {
+    const { agent } = await registerTutor(app, { timezone: 'Europe/Moscow' });
+    await linkTutorTelegram(agent, app, '510014');
+    const student = await createStudent(agent, 'Leo', {
+      telegramUsername: 'vac_stu_14',
+      tz: 'UTC',
+    });
+    await request(app)
+      .post('/api/bot/student/register')
+      .set('Authorization', `Bearer ${botToken()}`)
+      .send({ telegramUserId: '910016', telegramUsername: 'vac_stu_14' })
+      .expect(200);
+
+    const crossing = await createLesson(agent, student.id, '2030-12-24T22:00:00.000Z');
+
+    await agent
+      .post('/api/vacations')
+      .send({ startDate: '2030-12-25', endDate: '2030-12-25' })
+      .expect(201);
+
+    const studentNotice = (await outboxRows()).find(
+      (row) => row.kind === 'vacation' && row.role === 'student' && row.telegram_user_id === '910016',
+    );
+    expect(studentNotice?.payload.timezone).toBe('Europe/Moscow');
+    expect(studentNotice?.payload.removedStarts).toEqual([crossing.startUtc]);
+    expect(studentNotice?.payload.unchangedStarts).toEqual([]);
   });
 
   it('8. recurring skip blocks rematerialize; return rematerializes from today', async () => {

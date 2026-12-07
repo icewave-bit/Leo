@@ -116,12 +116,25 @@ export type PatchVacationInput = {
   personalGroupIds?: string[];
 };
 
+type RemovedLessonNotice = {
+  studentName: string;
+  startUtc: string;
+};
+
+type RemovedEventNotice = {
+  title: string;
+  startUtc: string;
+};
+
 type VacationNoticePayload = {
   scope: 'student' | 'tutor';
   studentName: string | null;
   startDate: string;
   endDate: string;
   removedStarts: string[];
+  unchangedStarts: string[];
+  removedLessons: RemovedLessonNotice[];
+  removedEvents: RemovedEventNotice[];
   nextStartUtc: string | null;
   timezone: string;
   silent: boolean;
@@ -584,6 +597,69 @@ async function nextLessonStartUtc(
   return result.rows[0]?.start_utc.toISOString() ?? null;
 }
 
+async function unchangedStartsFor(
+  client: PoolClient,
+  tutorId: string,
+  timezone: string,
+  vacation: VacationRow,
+  studentId: string,
+  now: Date,
+): Promise<string[]> {
+  const result = await client.query<{ start_utc: Date }>(
+    `SELECT l.start_utc
+     FROM lessons l
+     JOIN students s ON s.id = l.student_id
+     WHERE l.tutor_id = $1
+       AND l.student_id = $2
+       AND l.status = 'planned'
+       AND l.start_utc > $3
+       AND s.archived_at IS NULL
+     ORDER BY l.start_utc`,
+    [tutorId, studentId, now.toISOString()],
+  );
+  return result.rows
+    .filter((row) => dateKeyInTz(row.start_utc, timezone) < vacation.start_date)
+    .map((row) => row.start_utc.toISOString());
+}
+
+async function tutorVacationRemovals(
+  client: PoolClient,
+  tutorId: string,
+  timezone: string,
+  vacation: VacationRow,
+): Promise<{ lessons: RemovedLessonNotice[]; events: RemovedEventNotice[] }> {
+  const items = (await loadUnrestoredItems(client, tutorId)).filter(
+    (item) =>
+      item.vacation_id === vacation.id &&
+      dateInInclusiveRange(dateKeyInTz(item.start_utc, timezone), vacation.start_date, vacation.end_date),
+  );
+  const names = await client.query<{ id: string; name: string }>(
+    `SELECT id, name FROM students WHERE tutor_id = $1`,
+    [tutorId],
+  );
+  const nameById = new Map(names.rows.map((row) => [row.id, row.name]));
+  const lessons: RemovedLessonNotice[] = [];
+  const events: RemovedEventNotice[] = [];
+  for (const item of items) {
+    if (item.kind === 'lesson') {
+      const studentId = snapshotStudentId(item.snapshot);
+      lessons.push({
+        studentName: (studentId && nameById.get(studentId)) || 'Ученик',
+        startUtc: item.start_utc.toISOString(),
+      });
+    } else if (item.kind === 'personal_event') {
+      const title = item.snapshot.title;
+      events.push({
+        title: typeof title === 'string' && title.trim() ? title : 'Событие',
+        startUtc: item.start_utc.toISOString(),
+      });
+    }
+  }
+  lessons.sort((a, b) => a.startUtc.localeCompare(b.startUtc));
+  events.sort((a, b) => a.startUtc.localeCompare(b.startUtc));
+  return { lessons, events };
+}
+
 async function removedStartsFor(
   client: PoolClient,
   tutorId: string,
@@ -775,6 +851,9 @@ async function enqueueStudentVacationNotices(
       startDate: vacation.start_date,
       endDate: vacation.end_date,
       removedStarts,
+      unchangedStarts: [],
+      removedLessons: [],
+      removedEvents: [],
       nextStartUtc,
       timezone: recipient.timezone,
       silent: recipient.silent,
@@ -798,14 +877,57 @@ async function enqueueStudentVacationNotices(
   }
 }
 
+async function upsertVacationOutbox(
+  client: PoolClient,
+  input: {
+    telegramUserId: string;
+    role: 'tutor' | 'student';
+    vacationId: string;
+    payload: VacationNoticePayload;
+    availableAt: Date;
+  },
+  rewriteIds: Map<string, string[]> | undefined,
+  touched: Set<string>,
+): Promise<void> {
+  const key = `${input.telegramUserId}:${input.role}`;
+  touched.add(key);
+  const existing = rewriteIds?.get(key);
+  if (existing && existing.length > 0) {
+    const [keep, ...drop] = existing;
+    await client.query(
+      `UPDATE telegram_notification_outbox
+       SET payload = $2::jsonb, available_at = $3
+       WHERE id = $1`,
+      [keep, JSON.stringify(input.payload), input.availableAt.toISOString()],
+    );
+    if (drop.length > 0) {
+      await client.query(
+        `DELETE FROM telegram_notification_outbox WHERE id = ANY($1::uuid[]) AND kind = 'vacation'`,
+        [drop],
+      );
+    }
+    return;
+  }
+  await insertOutbox(client, {
+    kind: 'vacation',
+    telegramUserId: input.telegramUserId,
+    role: input.role,
+    vacationId: input.vacationId,
+    payload: input.payload,
+    availableAt: input.availableAt,
+  });
+}
+
 async function enqueueTutorVacationNotices(
   client: PoolClient,
   tutorId: string,
   ctx: TutorNotifyCtx,
   vacation: VacationRow,
   availableAt: Date,
-  rewriteIds?: Map<string, string>,
+  now: Date,
+  rewriteIds?: Map<string, string[]>,
 ): Promise<void> {
+  const touched = new Set<string>();
   const students = await loadLinkedStudents(client, tutorId);
   for (const student of students) {
     const removedStarts = await removedStartsFor(
@@ -815,39 +937,76 @@ async function enqueueTutorVacationNotices(
       vacation,
       student.id,
     );
-    const nextStartUtc = await nextLessonStartUtc(
-      client,
-      tutorId,
-      ctx.timezone,
-      vacation.end_date,
-      student.id,
-    );
+    if (removedStarts.length === 0) continue;
+    const [nextStartUtc, unchangedStarts] = await Promise.all([
+      nextLessonStartUtc(client, tutorId, ctx.timezone, vacation.end_date, student.id),
+      unchangedStartsFor(client, tutorId, ctx.timezone, vacation, student.id, now),
+    ]);
     const payload: VacationNoticePayload = {
       scope: 'tutor',
       studentName: student.name,
       startDate: vacation.start_date,
       endDate: vacation.end_date,
       removedStarts,
+      unchangedStarts,
+      removedLessons: [],
+      removedEvents: [],
       nextStartUtc,
-      timezone: resolveTimezone(student.tz, ctx.timezone),
+      timezone: ctx.timezone,
       silent: false,
     };
-    const existing = rewriteIds?.get(`${student.telegramUserId}:student`);
-    if (existing) {
-      await client.query(`UPDATE telegram_notification_outbox SET payload = $2::jsonb WHERE id = $1`, [
-        existing,
-        JSON.stringify(payload),
-      ]);
-      continue;
+    await upsertVacationOutbox(
+      client,
+      {
+        telegramUserId: student.telegramUserId,
+        role: 'student',
+        vacationId: vacation.id,
+        payload,
+        availableAt,
+      },
+      rewriteIds,
+      touched,
+    );
+  }
+
+  if (ctx.telegramUserId && ctx.notifyEnabled && ctx.notifyLessons) {
+    const removed = await tutorVacationRemovals(client, tutorId, ctx.timezone, vacation);
+    const payload: VacationNoticePayload = {
+      scope: 'tutor',
+      studentName: null,
+      startDate: vacation.start_date,
+      endDate: vacation.end_date,
+      removedStarts: [],
+      unchangedStarts: [],
+      removedLessons: removed.lessons,
+      removedEvents: removed.events,
+      nextStartUtc: null,
+      timezone: ctx.timezone,
+      silent: ctx.silent,
+    };
+    await upsertVacationOutbox(
+      client,
+      {
+        telegramUserId: ctx.telegramUserId,
+        role: 'tutor',
+        vacationId: vacation.id,
+        payload,
+        availableAt,
+      },
+      rewriteIds,
+      touched,
+    );
+  }
+
+  if (rewriteIds) {
+    for (const [key, ids] of rewriteIds) {
+      if (!touched.has(key) && ids.length > 0) {
+        await client.query(
+          `DELETE FROM telegram_notification_outbox WHERE id = ANY($1::uuid[]) AND kind = 'vacation'`,
+          [ids],
+        );
+      }
     }
-    await insertOutbox(client, {
-      kind: 'vacation',
-      telegramUserId: student.telegramUserId,
-      role: 'student',
-      vacationId: vacation.id,
-      payload,
-      availableAt,
-    });
   }
 }
 
@@ -859,16 +1018,47 @@ async function syncVacationNotices(
   now: Date,
 ): Promise<void> {
   const pending = await pendingVacationOutbox(client, vacation.id);
-  const rewriteIds =
-    pending.length > 0
-      ? new Map(pending.map((row) => [`${row.telegram_user_id}:${row.role}`, row.id]))
-      : undefined;
   const availableAt = new Date(now.getTime() + VACATION_NOTIFY_DELAY_MS);
   if (vacation.student_id) {
+    const rewriteIds =
+      pending.length > 0
+        ? new Map(pending.map((row) => [`${row.telegram_user_id}:${row.role}`, row.id] as const))
+        : undefined;
     await enqueueStudentVacationNotices(client, tutorId, ctx, vacation, availableAt, rewriteIds);
   } else {
-    await enqueueTutorVacationNotices(client, tutorId, ctx, vacation, availableAt, rewriteIds);
+    const rewriteIds = new Map<string, string[]>();
+    for (const row of pending) {
+      const key = `${row.telegram_user_id}:${row.role}`;
+      const ids = rewriteIds.get(key);
+      if (ids) ids.push(row.id);
+      else rewriteIds.set(key, [row.id]);
+    }
+    await enqueueTutorVacationNotices(
+      client,
+      tutorId,
+      ctx,
+      vacation,
+      availableAt,
+      now,
+      pending.length > 0 ? rewriteIds : undefined,
+    );
   }
+}
+
+async function studentsWithUnrestoredHiddenLessons(
+  client: PoolClient,
+  vacationId: string,
+): Promise<Set<string>> {
+  const hiddenStudents = await client.query<{ student_id: string }>(
+    `SELECT DISTINCT snapshot->>'student_id' AS student_id
+     FROM vacation_hidden_items
+     WHERE vacation_id = $1
+       AND kind = 'lesson'
+       AND restored_at IS NULL
+       AND snapshot->>'student_id' IS NOT NULL`,
+    [vacationId],
+  );
+  return new Set(hiddenStudents.rows.map((row) => row.student_id));
 }
 
 async function enqueueCancelledNotices(
@@ -878,6 +1068,7 @@ async function enqueueCancelledNotices(
   vacation: VacationRow,
   restoredFromDate: string,
   now: Date,
+  affectedStudentIds: Set<string> | null,
 ): Promise<void> {
   const availableAt = new Date(now.getTime() + VACATION_NOTIFY_DELAY_MS);
   if (vacation.student_id) {
@@ -903,8 +1094,10 @@ async function enqueueCancelledNotices(
     return;
   }
 
+  const hadHiddenLesson = affectedStudentIds ?? new Set<string>();
   const students = await loadLinkedStudents(client, tutorId);
   for (const student of students) {
+    if (!hadHiddenLesson.has(student.id)) continue;
     const payload: VacationCancelledPayload = {
       scope: 'tutor',
       studentName: student.name,
@@ -1060,6 +1253,9 @@ export async function returnFromVacation(
     const yesterday = addDaysToDateOnly(today, -1);
     const nextEnd = fullyCancel ? existing.start_date : yesterday;
     const cancel = fullyCancel || nextEnd < existing.start_date;
+    const affectedStudentIds = existing.student_id
+      ? null
+      : await studentsWithUnrestoredHiddenLessons(client, existing.id);
 
     const updated = await client.query<VacationRow>(
       `UPDATE vacations
@@ -1076,7 +1272,15 @@ export async function returnFromVacation(
     const wasNotified = existing.notified_at != null;
     await deleteVacationKindOutbox(client, row.id, ['vacation']);
     if (wasNotified) {
-      await enqueueCancelledNotices(client, tutorId, ctx, row, restoredFromDate, now);
+      await enqueueCancelledNotices(
+        client,
+        tutorId,
+        ctx,
+        row,
+        restoredFromDate,
+        now,
+        affectedStudentIds,
+      );
     }
 
     const fresh = await loadVacationRow(client, tutorId, row.id);

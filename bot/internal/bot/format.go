@@ -435,9 +435,19 @@ func (b *Bot) formatLessonDeleted(notice tutorapi.LessonDeleted, timezone string
 }
 
 func (b *Bot) formatVacation(notice tutorapi.Vacation, timezone, role string) string {
+	if notice.Scope == "tutor" && role != "student" {
+		return formatTutorVacationSummary(notice, timezone)
+	}
 	var buf strings.Builder
 	buf.WriteString(mdHeading(vacationHeading(notice.Scope, role)))
 	buf.WriteByte('\n')
+	if notice.Scope == "tutor" && role == "student" {
+		buf.WriteString("\nПреподаватель в отпуске с ")
+		buf.WriteString(formatCalendarDate(notice.StartDate))
+		buf.WriteString(" по ")
+		buf.WriteString(formatCalendarDate(notice.EndDate))
+		buf.WriteString(".\n")
+	}
 	if notice.Scope == "student" && role != "student" {
 		buf.WriteString("\n**")
 		buf.WriteString(mdEscape(notice.StudentName))
@@ -449,8 +459,49 @@ func (b *Bot) formatVacation(notice tutorapi.Vacation, timezone, role string) st
 	}
 	buf.WriteByte('\n')
 	buf.WriteString(formatRemovedStarts(notice.RemovedStarts, timezone))
+	if unchanged := formatUnchangedStarts(notice.UnchangedStarts, timezone); unchanged != "" {
+		buf.WriteString("\n\n")
+		buf.WriteString(unchanged)
+	}
 	buf.WriteString("\n\n")
 	buf.WriteString(formatVacationNext(notice, timezone, role))
+	return buf.String()
+}
+
+func formatTutorVacationSummary(notice tutorapi.Vacation, timezone string) string {
+	var buf strings.Builder
+	buf.WriteString(mdHeading(vacationHeading(notice.Scope, "tutor")))
+	buf.WriteString("\n\nОтпуск с ")
+	buf.WriteString(formatCalendarDate(notice.StartDate))
+	buf.WriteString(" по ")
+	buf.WriteString(formatCalendarDate(notice.EndDate))
+	buf.WriteString(".\n\n")
+	if len(notice.RemovedLessons) == 0 && len(notice.RemovedEvents) == 0 {
+		buf.WriteString("Ничего не снято: в эти даты не было уроков и выбранных событий.")
+		return buf.String()
+	}
+	if len(notice.RemovedLessons) > 0 {
+		buf.WriteString("Снятые уроки:")
+		for _, lesson := range sortRemovedLessons(notice.RemovedLessons) {
+			buf.WriteString("\n\n**")
+			buf.WriteString(mdEscape(lesson.StudentName))
+			buf.WriteString("** ~~")
+			buf.WriteString(mdDateTime(lesson.StartUTC, timezone, "02.01 15:04", "Dt"))
+			buf.WriteString("~~")
+		}
+	}
+	if len(notice.RemovedEvents) > 0 {
+		if len(notice.RemovedLessons) > 0 {
+			buf.WriteString("\n\n")
+		}
+		buf.WriteString("Снятые события:")
+		for _, event := range sortRemovedEvents(notice.RemovedEvents) {
+			buf.WriteString("\n\n~~")
+			buf.WriteString(mdDateTime(event.StartUTC, timezone, "02.01 15:04", "Dt"))
+			buf.WriteString("~~ ")
+			buf.WriteString(mdEscape(event.Title))
+		}
+	}
 	return buf.String()
 }
 
@@ -506,14 +557,57 @@ func formatRemovedStarts(starts []string, timezone string) string {
 	return buf.String()
 }
 
+func formatUnchangedStarts(starts []string, timezone string) string {
+	if len(starts) == 0 {
+		return ""
+	}
+	sorted := append([]string(nil), starts...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		ui, oki := unixUTC(sorted[i])
+		uj, okj := unixUTC(sorted[j])
+		if oki && okj && ui != uj {
+			return ui < uj
+		}
+		return sorted[i] < sorted[j]
+	})
+	var buf strings.Builder
+	buf.WriteString("До отпуска занятия пройдут как обычно:\n")
+	for _, start := range sorted {
+		buf.WriteString("\n")
+		buf.WriteString(mdDateTime(start, timezone, "02.01 15:04", "Dt"))
+	}
+	return buf.String()
+}
+
+func sortRemovedLessons(items []tutorapi.VacationRemovedLesson) []tutorapi.VacationRemovedLesson {
+	sorted := append([]tutorapi.VacationRemovedLesson(nil), items...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		return sorted[i].StartUTC < sorted[j].StartUTC
+	})
+	return sorted
+}
+
+func sortRemovedEvents(items []tutorapi.VacationRemovedEvent) []tutorapi.VacationRemovedEvent {
+	sorted := append([]tutorapi.VacationRemovedEvent(nil), items...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		return sorted[i].StartUTC < sorted[j].StartUTC
+	})
+	return sorted
+}
+
 func formatVacationNext(notice tutorapi.Vacation, timezone, role string) string {
-	if notice.NextStartUTC == nil || strings.TrimSpace(*notice.NextStartUTC) == "" {
+	empty := notice.NextStartUTC == nil || strings.TrimSpace(*notice.NextStartUTC) == ""
+	if notice.Scope == "tutor" && role == "student" {
+		if empty {
+			return "После отпуска урок пока не назначен"
+		}
+		when := mdDateTime(*notice.NextStartUTC, timezone, "02.01 15:04", "Dt")
+		return "Следующий урок после отпуска: " + when
+	}
+	if empty {
 		return "Следующий урок пока не назначен"
 	}
 	when := mdDateTime(*notice.NextStartUTC, timezone, "02.01 15:04", "Dt")
-	if notice.Scope == "tutor" {
-		return "Следующий урок пройдёт " + when
-	}
 	if role == "student" {
 		return "Следующий урок по расписанию: " + when
 	}

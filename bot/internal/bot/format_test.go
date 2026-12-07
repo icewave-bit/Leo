@@ -420,14 +420,87 @@ func TestFormatVacation_teacherVacationToStudent(t *testing.T) {
 		NextStartUTC:  &next,
 	}, "Europe/Moscow", "student")
 	assert.Contains(t, text, "# ⛄ Снеговичок устал и будет отдыхать")
+	assert.Contains(t, text, "Преподаватель в отпуске с 07.10 по 20.10.")
 	assert.Contains(t, text, "Уроки сняты:")
 	assert.Contains(t, text, "~~")
 	assert.Contains(t, text, "07.10 15:00")
-	assert.Contains(t, text, "Следующий урок пройдёт")
+	assert.Contains(t, text, "Следующий урок после отпуска:")
 	assert.Contains(t, text, "21.10 15:00")
 	assert.NotContains(t, text, "Хорошего отдыха")
 	assert.NotContains(t, text, "Отпуск ученика")
 	assert.NotContains(t, text, "по расписанию")
+	assert.NotContains(t, text, "пройдёт")
+	assert.NotContains(t, text, "До отпуска")
+}
+
+func TestFormatVacation_unchangedBeforeTutorVacation(t *testing.T) {
+	b := &Bot{}
+	next := "2026-12-29T16:00:00Z"
+	text := b.formatVacation(tutorapi.Vacation{
+		Scope:           "tutor",
+		StartDate:       "2026-12-25",
+		EndDate:         "2026-12-31",
+		RemovedStarts:   []string{"2026-12-26T16:00:00Z"},
+		UnchangedStarts: []string{"2026-12-15T16:00:00Z", "2026-12-08T16:00:00Z"},
+		NextStartUTC:    &next,
+	}, "Europe/Moscow", "student")
+	assert.Contains(t, text, "Преподаватель в отпуске с 25.12 по 31.12.")
+	assert.Contains(t, text, "До отпуска занятия пройдут как обычно:")
+	assert.Greater(t, strings.Index(text, "15.12 19:00"), strings.Index(text, "08.12 19:00"))
+	removed := strings.Index(text, "~~")
+	unchanged := strings.Index(text, "08.12 19:00")
+	assert.Greater(t, unchanged, removed)
+	plain := text[strings.Index(text, "До отпуска"):]
+	assert.NotContains(t, plain, "~~")
+	assert.Contains(t, text, "Следующий урок после отпуска:")
+	assert.Contains(t, text, "29.12 19:00")
+}
+
+func TestFormatVacation_tutorSummary(t *testing.T) {
+	b := &Bot{}
+	text := b.formatVacation(tutorapi.Vacation{
+		Scope:     "tutor",
+		StartDate: "2026-12-25",
+		EndDate:   "2026-12-31",
+		RemovedLessons: []tutorapi.VacationRemovedLesson{
+			{StudentName: "Boris", StartUTC: "2026-12-26T16:00:00Z"},
+			{StudentName: "Anna", StartUTC: "2026-12-25T16:00:00Z"},
+		},
+		RemovedEvents: []tutorapi.VacationRemovedEvent{
+			{Title: "Work call", StartUTC: "2026-12-25T08:00:00Z"},
+		},
+	}, "Europe/Moscow", "tutor")
+	assert.Contains(t, text, "# ⛄ Снеговичок устал и будет отдыхать")
+	assert.Contains(t, text, "Отпуск с 25.12 по 31.12.")
+	assert.Contains(t, text, "Снятые уроки:")
+	assert.Contains(t, text, "**Anna** ~~")
+	assert.Contains(t, text, "**Boris** ~~")
+	assert.Greater(t, strings.Index(text, "**Boris**"), strings.Index(text, "**Anna**"))
+	assert.Contains(t, text, "Снятые события:")
+	assert.Contains(t, text, "~~")
+	assert.Contains(t, text, "Work call")
+	assert.NotContains(t, text, "Уроки сняты")
+	assert.NotContains(t, text, "Следующий урок")
+
+	empty := b.formatVacation(tutorapi.Vacation{
+		Scope:     "tutor",
+		StartDate: "2026-12-25",
+		EndDate:   "2026-12-31",
+	}, "Europe/Moscow", "tutor")
+	assert.Contains(t, empty, "Ничего не снято: в эти даты не было уроков и выбранных событий.")
+	assert.NotContains(t, empty, "Уроки сняты")
+}
+
+func TestFormatVacation_afterVacationUnassigned(t *testing.T) {
+	b := &Bot{}
+	text := b.formatVacation(tutorapi.Vacation{
+		Scope:         "tutor",
+		StartDate:     "2026-12-25",
+		EndDate:       "2026-12-31",
+		RemovedStarts: []string{"2026-12-26T16:00:00Z"},
+	}, "Europe/Moscow", "student")
+	assert.Contains(t, text, "После отпуска урок пока не назначен")
+	assert.NotContains(t, text, "Следующий урок пока не назначен")
 }
 
 func TestFormatVacation_emptyRemovedStarts(t *testing.T) {

@@ -98,6 +98,9 @@ export type DueVacation = {
   startDate: string;
   endDate: string;
   removedStarts: string[];
+  unchangedStarts: string[];
+  removedLessons: Array<{ studentName: string; startUtc: string }>;
+  removedEvents: Array<{ title: string; startUtc: string }>;
   nextStartUtc: string | null;
 };
 
@@ -161,6 +164,9 @@ type VacationPayload = {
   startDate: string;
   endDate: string;
   removedStarts: string[];
+  unchangedStarts?: string[];
+  removedLessons?: Array<{ studentName: string; startUtc: string }>;
+  removedEvents?: Array<{ title: string; startUtc: string }>;
   nextStartUtc: string | null;
   timezone: string;
   silent: boolean;
@@ -942,7 +948,10 @@ async function listDueOutbox(now: Date): Promise<DueReminder[]> {
           studentName: payload.studentName,
           startDate: payload.startDate,
           endDate: payload.endDate,
-          removedStarts: payload.removedStarts,
+          removedStarts: payload.removedStarts ?? [],
+          unchangedStarts: payload.unchangedStarts ?? [],
+          removedLessons: payload.removedLessons ?? [],
+          removedEvents: payload.removedEvents ?? [],
           nextStartUtc: payload.nextStartUtc,
         },
       };

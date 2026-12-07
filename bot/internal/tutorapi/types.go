@@ -105,15 +105,28 @@ type LessonDeleted struct {
 	CancelFollowing bool   `json:"cancelFollowing,omitempty"`
 }
 
+type VacationRemovedLesson struct {
+	StudentName string `json:"studentName"`
+	StartUTC    string `json:"startUtc"`
+}
+
+type VacationRemovedEvent struct {
+	Title    string `json:"title"`
+	StartUTC string `json:"startUtc"`
+}
+
 type Vacation struct {
-	ID            string   `json:"id"`
-	VacationID    string   `json:"vacationId"`
-	Scope         string   `json:"scope"`
-	StudentName   string   `json:"studentName"`
-	StartDate     string   `json:"startDate"`
-	EndDate       string   `json:"endDate"`
-	RemovedStarts []string `json:"removedStarts"`
-	NextStartUTC  *string  `json:"nextStartUtc"`
+	ID              string                  `json:"id"`
+	VacationID      string                  `json:"vacationId"`
+	Scope           string                  `json:"scope"`
+	StudentName     string                  `json:"studentName"`
+	StartDate       string                  `json:"startDate"`
+	EndDate         string                  `json:"endDate"`
+	RemovedStarts   []string                `json:"removedStarts"`
+	UnchangedStarts []string                `json:"unchangedStarts"`
+	RemovedLessons  []VacationRemovedLesson `json:"removedLessons"`
+	RemovedEvents   []VacationRemovedEvent  `json:"removedEvents"`
+	NextStartUTC    *string                 `json:"nextStartUtc"`
 }
 
 type VacationCancelled struct {
