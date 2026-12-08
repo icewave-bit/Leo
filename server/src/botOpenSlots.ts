@@ -6,7 +6,7 @@ import { computeOpenSlotsForWeek, openSlotsInTimezone, type OpenSlotsDay } from 
 import { topUpRecurringPersonalSchedules } from './personalRecurringSchedule.js';
 import { topUpRecurringSchedules } from './recurringSchedule.js';
 import type { SlotOverrideRow } from './scheduleBlocks.js';
-import { zonedWeekOffsetRangeUtc } from './scheduleSlots.js';
+import { addDaysToDateOnly, dateKeyInTz, zonedWeekOffsetRangeUtc } from './scheduleSlots.js';
 import type { WeekStartsOn } from './types.js';
 
 export const openSlotsQuerySchema = z.object({
@@ -28,6 +28,23 @@ export type OpenSlotsPayload = {
   to: string;
   days: OpenSlotsDay[];
 };
+
+function vacationDateKeys(
+  vacations: readonly { start_date: string; end_date: string }[],
+  weekStartKey: string,
+  weekEndKey: string,
+): string[] {
+  const keys: string[] = [];
+  for (const vacation of vacations) {
+    let date = vacation.start_date > weekStartKey ? vacation.start_date : weekStartKey;
+    const end = vacation.end_date < weekEndKey ? vacation.end_date : weekEndKey;
+    while (date <= end) {
+      keys.push(date);
+      date = addDaysToDateOnly(date, 1);
+    }
+  }
+  return keys;
+}
 
 /** Free time on the tutor's week grid, shown in `viewerTimezone` (the tutor's own zone by default). */
 export async function buildOpenSlotsForTutor(
@@ -56,7 +73,9 @@ export async function buildOpenSlotsForTutor(
   await topUpRecurringSchedules(tutorId);
   await topUpRecurringPersonalSchedules(tutorId);
 
-  const [lessons, personal, overrides] = await Promise.all([
+  const weekStartKey = dateKeyInTz(from, tutor.timezone);
+  const weekEndKey = dateKeyInTz(new Date(to.getTime() - 1), tutor.timezone);
+  const [lessons, personal, overrides, vacations] = await Promise.all([
     query<{ start_utc: Date; duration_min: number }>(
       `SELECT start_utc, duration_min FROM lessons
        WHERE tutor_id = $1 AND start_utc >= $2 AND start_utc < $3
@@ -72,6 +91,16 @@ export async function buildOpenSlotsForTutor(
       `SELECT weekday, start_minutes, blocked
        FROM schedule_slot_overrides WHERE tutor_id = $1`,
       [tutorId],
+    ),
+    query<{ start_date: string; end_date: string }>(
+      `SELECT start_date::text AS start_date, end_date::text AS end_date
+       FROM vacations
+       WHERE tutor_id = $1
+         AND student_id IS NULL
+         AND cancelled_at IS NULL
+         AND end_date >= $2::date
+         AND start_date <= $3::date`,
+      [tutorId, weekStartKey, weekEndKey],
     ),
   ]);
 
@@ -91,6 +120,7 @@ export async function buildOpenSlotsForTutor(
     },
     overrides: overrides.rows,
     occupied,
+    lockedDates: vacationDateKeys(vacations.rows, weekStartKey, weekEndKey),
   });
 
   const timezone = viewerTimezone ?? tutor.timezone;

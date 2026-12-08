@@ -50,6 +50,23 @@ describe('computeOpenSlotsForWeek', () => {
     ]);
   });
 
+  it('locks every hour on a tutor vacation date, including unblocked night hours', () => {
+    const now = new Date('2026-07-22T12:00:00Z');
+    const days = computeOpenSlotsForWeek({
+      now,
+      timezone: 'UTC',
+      weekStartsOn: 'monday',
+      blockWindow: DEFAULT_BLOCK_WINDOW,
+      overrides: [{ weekday: 0, start_minutes: 23 * 60, blocked: false }],
+      occupied: [],
+      lockedDates: ['2026-07-20'],
+    });
+    const mon = days.find((d) => d.date === '2026-07-20');
+    const tue = days.find((d) => d.date === '2026-07-21');
+    expect(mon?.ranges).toEqual([]);
+    expect(tue!.ranges.length).toBeGreaterThan(0);
+  });
+
   it('skips hidden weekdays', () => {
     const now = new Date('2026-07-22T12:00:00Z');
     const days = computeOpenSlotsForWeek({

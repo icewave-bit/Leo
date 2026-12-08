@@ -807,6 +807,44 @@ describe('vacations', () => {
     expect(starts).not.toContain(b.startUtc);
   });
 
+  it('tutor vacation locks open slots; a student vacation does not', async () => {
+    const { agent } = await registerTutor(app, { timezone: 'UTC' });
+    const student = await createStudent(agent, 'Leo', { telegramUsername: 'vac_slots_lock' });
+    await request(app)
+      .post('/api/bot/student/register')
+      .set('Authorization', `Bearer ${botToken()}`)
+      .send({ telegramUserId: '910777', telegramUsername: 'vac_slots_lock' })
+      .expect(200);
+
+    const today = dateKeyInTz(new Date(), 'UTC');
+    const tomorrow = addDaysToDateOnly(today, 1);
+    const slotsFor = async () => {
+      const res = await request(app)
+        .get('/api/bot/student/open-slots')
+        .set('Authorization', `Bearer ${botToken()}`)
+        .set('X-Telegram-User-Id', '910777')
+        .expect(200);
+      return res.body.days as Array<{ date: string; ranges: unknown[] }>;
+    };
+
+    const studentVacation = await agent
+      .post('/api/vacations')
+      .send({ studentId: student.id, startDate: today, endDate: tomorrow })
+      .expect(201);
+    const duringStudentVacation = await slotsFor();
+    expect(duringStudentVacation.find((day) => day.date === today)?.ranges.length).toBeGreaterThan(0);
+
+    await agent.post(`/api/vacations/${studentVacation.body.id}/return`).expect(200);
+
+    await agent
+      .post('/api/vacations')
+      .send({ startDate: today, endDate: tomorrow })
+      .expect(201);
+    const duringTutorVacation = await slotsFor();
+    expect(duringTutorVacation.find((day) => day.date === today)?.ranges).toEqual([]);
+    expect(duringTutorVacation.find((day) => day.date === tomorrow)?.ranges).toEqual([]);
+  });
+
   it('requires auth and rejects personalGroupIds on a student vacation', async () => {
     await request(app).get('/api/vacations').expect(401);
 

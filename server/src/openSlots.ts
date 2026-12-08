@@ -122,9 +122,12 @@ export function computeOpenSlotsForWeek(input: {
   blockWindow: DefaultBlockWindow;
   overrides: readonly SlotOverrideRow[];
   occupied: readonly TimedOccupancy[];
+  /** Tutor-timezone dates (YYYY-MM-DD) with no bookable hours, e.g. tutor vacation. */
+  lockedDates?: readonly string[];
 }): OpenSlotsDay[] {
   const now = input.now ?? new Date();
   const hidden = new Set(input.hiddenWeekdays ?? []);
+  const locked = new Set(input.lockedDates ?? []);
   const { from } = zonedWeekRangeUtc(now, input.timezone, input.weekStartsOn);
   const startKey = dateKeyInTz(from, input.timezone);
   const occupied = occupiedHoursByDate(input.occupied, input.timezone);
@@ -139,9 +142,10 @@ export function computeOpenSlotsForWeek(input: {
     const busy = occupied.get(date) ?? new Set<number>();
     const ranges: OpenSlotsDay['ranges'] = [];
     let rangeStart: number | null = null;
+    const dayLocked = locked.has(date);
 
     for (let hour = 0; hour < 24; hour++) {
-      const open = isHourOpen(
+      const open = !dayLocked && isHourOpen(
         hour,
         weekday,
         busy.has(hour),
